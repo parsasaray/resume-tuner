@@ -1,0 +1,22 @@
+node_modules/
+.next/
+.next-e2e*/
+.next-build/
+out/
+storage/
+.tmp/
+prisma/*.db
+prisma/*.db-journal
+.env
+.env.local
+test-results/
+playwright-report/
+blob-report/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store
+
+# local tooling and private notes
+.claude/
+docs/canvas/

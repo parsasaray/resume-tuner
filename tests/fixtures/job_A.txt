@@ -1,0 +1,5 @@
+Job title: Embedded Software Intern
+Company: Acme Devices
+Required: Python; embedded development; digital logic.
+Preferred: data structures.
+Nice to have: PCB design.

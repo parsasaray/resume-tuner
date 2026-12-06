@@ -1,0 +1,130 @@
+@import 'tailwindcss';
+
+/*
+ * Resume Tuner design tokens, taken from the team's UI design slides:
+ * navy app bar, warm paper background, teal for actions and "done" states,
+ * amber for in-progress, red for errors.
+ */
+@theme {
+  --font-sans: 'DM Sans Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Space Grotesk Variable', 'DM Sans Variable', ui-sans-serif, system-ui, sans-serif;
+
+  --color-navy-950: #101a2b;
+  --color-navy-900: #17263b;
+  --color-navy-800: #22344d;
+  --color-navy-700: #33475f;
+
+  --color-paper: #f6f4ef;
+  --color-paper-dark: #ece9e1;
+  --color-surface: #fdfdfb;
+  --color-line: #d9d5cb;
+  --color-line-strong: #b9b4a7;
+
+  --color-ink: #1b2535;
+  --color-ink-soft: #4a5567;
+  --color-ink-faint: #667085;
+
+  --color-teal-800: #14564d;
+  --color-teal-700: #1b6f63;
+  --color-teal-600: #23877a;
+  --color-teal-100: #d6ece7;
+  --color-teal-50: #e9f4f1;
+
+  --color-amber-800: #7a4a0f;
+  --color-amber-700: #96600f;
+  --color-amber-100: #fbeacb;
+  --color-amber-50: #fdf5e3;
+
+  --color-red-800: #8f2a22;
+  --color-red-700: #ab352b;
+  --color-red-100: #f8dcd8;
+  --color-red-50: #fcefed;
+
+  --color-blue-800: #234a7c;
+  --color-blue-100: #dbe7f6;
+  --color-blue-50: #eef4fb;
+
+  --color-highlight: #fff3b8;
+
+  --radius-card: 0.75rem;
+  --shadow-card: 0 1px 2px rgb(23 38 59 / 0.06), 0 1px 1px rgb(23 38 59 / 0.04);
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+  }
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  /* One visible focus style everywhere, for keyboard users. */
+  :focus-visible {
+    outline: 3px solid var(--color-teal-600);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+  ::selection {
+    background: var(--color-teal-100);
+  }
+  dialog::backdrop {
+    background: rgb(16 26 43 / 0.55);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@layer components {
+  /* Text inputs share one look; components add this class. */
+  .rt-input {
+    width: 100%;
+    border: 1px solid var(--color-line-strong);
+    border-radius: 0.5rem;
+    background: #fff;
+    padding: 0.5rem 0.7rem;
+    font: inherit;
+    color: var(--color-ink);
+  }
+  .rt-input::placeholder {
+    color: var(--color-ink-faint);
+  }
+  .rt-input[aria-invalid='true'] {
+    border-color: var(--color-red-700);
+    background: var(--color-red-50);
+  }
+  .rt-input:disabled {
+    background: var(--color-paper-dark);
+    color: var(--color-ink-faint);
+  }
+  /* Items added by Resume Tuner in the resume preview. */
+  .rt-added {
+    background: var(--color-highlight);
+    box-shadow: inset 3px 0 0 var(--color-amber-700);
+  }
+  .sr-only-focusable:not(:focus):not(:focus-within) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}

@@ -1,0 +1,312 @@
+// Resume Tuner data model.
+// SQLite has no native enum or JSON column types, so status fields are strings
+// (validated with Zod in src/lib/types.ts) and list/snapshot fields hold JSON text.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// One anonymous browser session. Everything a student uploads hangs off this row,
+/// so deleting it (Delete My Data, or 24 hours without activity) removes all of it.
+model Session {
+  id             String   @id @default(cuid())
+  /// SHA-256 of the random cookie token; the raw token is never stored.
+  tokenHash      String   @unique
+  lastActivityAt DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  documents      Document[]
+  resumeEntries  ResumeEntry[]
+  courses        Course[]
+  jobPosting     JobPosting?
+  requirements   Requirement[]
+  analyses       Analysis[]
+  updatedResumes UpdatedResume[]
+
+  @@index([lastActivityAt])
+}
+
+/// Metadata for one accepted input (at most one per kind per session).
+/// The file itself is stored outside the public folder under a randomized name.
+model Document {
+  id           String   @id @default(cuid())
+  sessionId    String
+  session      Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  /// RESUME | TRANSCRIPT | JOB_POSTING
+  kind         String
+  /// UPLOAD | PASTE
+  source       String
+  /// Name shown back to the student. Never used as a path.
+  originalName String?
+  /// Randomized file name inside the private storage folder. Null when the raw
+  /// input is not retained (transcripts, pasted job text).
+  storedName   String?
+  mimeType     String
+  sizeBytes    Int
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([sessionId, kind])
+  @@index([sessionId])
+}
+
+/// One resume entry (one skill, one project, one job ...), stored separately (FR-3).
+model ResumeEntry {
+  id        String   @id @default(cuid())
+  sessionId String
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  /// HEADER | EDUCATION | SKILLS | PROJECTS | EXPERIENCE | OTHER
+  section   String
+  text      String
+  position  Int
+  /// EXTRACTED | USER
+  origin    String   @default("EXTRACTED")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  matchResults MatchResult[]
+
+  @@index([sessionId, section, position])
+}
+
+/// One transcript course (FR-6). Student ID, birth date and home address are never stored (FR-9).
+model Course {
+  id        String   @id @default(cuid())
+  sessionId String
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  code      String
+  title     String
+  units     Float?
+  term      String?
+  /// Null when the transcript shows no grade yet.
+  grade     String?
+  /// COMPLETED | IN_PROGRESS | NOT_CREDITED (derived from the grade)
+  status    String
+  position  Int
+  /// EXTRACTED | USER
+  origin    String   @default("EXTRACTED")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  matchResults MatchResult[]
+  missingItems MissingItem[]
+
+  @@index([sessionId, position])
+  @@index([sessionId, status])
+}
+
+model JobPosting {
+  id        String   @id @default(cuid())
+  sessionId String   @unique
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  title     String?
+  company   String?
+  /// Posting text after privacy filtering.
+  rawText   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  requirements Requirement[]
+}
+
+model Requirement {
+  id           String     @id @default(cuid())
+  sessionId    String
+  session      Session    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  jobPostingId String
+  jobPosting   JobPosting @relation(fields: [jobPostingId], references: [id], onDelete: Cascade)
+  text         String
+  /// REQUIRED | PREFERRED
+  priority     String
+  position     Int
+  /// EXTRACTED | USER
+  origin       String     @default("EXTRACTED")
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  matchResults MatchResult[]
+
+  @@index([jobPostingId, position])
+  @@index([sessionId])
+}
+
+/// One analysis run. A session keeps only its latest run.
+model Analysis {
+  id              String    @id @default(cuid())
+  sessionId       String
+  session         Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  /// QUEUED | COMPARING | IDENTIFYING_GAPS | GENERATING_RECOMMENDATIONS | GENERATING_PROJECTS | COMPLETED | FAILED
+  status          String    @default("QUEUED")
+  /// True once any source information changed after this run (FR-41).
+  stale           Boolean   @default(false)
+  staleAt         DateTime?
+  /// Which AI provider produced the results (heuristic | anthropic | mock).
+  provider        String
+  errorCode       String?
+  errorMessage    String?
+  errorAction     String?
+  /// The progress step that was running when the analysis failed (for the progress rows).
+  failedStep      String?
+  /// JSON string[]: every project idea title ever suggested in this run, so
+  /// regeneration never repeats one (FR-30), even after Pending rows are replaced.
+  suggestedTitles String    @default("[]")
+  nothingMissing  Boolean   @default(false)
+  /// Shown when fewer than three grounded project ideas are possible.
+  projectNote     String?
+  startedAt       DateTime  @default(now())
+  completedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  matchResults    MatchResult[]
+  missingItems    MissingItem[]
+  recommendations Recommendation[]
+  projectIdeas    ProjectIdea[]
+  updatedResume   UpdatedResume?
+
+  @@index([sessionId, createdAt])
+  @@index([status])
+}
+
+/// The status of one requirement (FR-15 to FR-17). Requirement text and evidence
+/// are snapshotted so an out-of-date analysis can still be displayed.
+model MatchResult {
+  id                  String       @id @default(cuid())
+  analysisId          String
+  analysis            Analysis     @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  requirementId       String?
+  requirement         Requirement? @relation(fields: [requirementId], references: [id], onDelete: SetNull)
+  requirementText     String
+  /// REQUIRED | PREFERRED
+  priority            String
+  /// ON_RESUME | TRANSCRIPT_ONLY | NOT_FOUND
+  status              String
+  /// One-sentence reason.
+  reason              String
+  /// RESUME_ENTRY | COURSE | null (Not Found)
+  evidenceType        String?
+  resumeEntryId       String?
+  resumeEntry         ResumeEntry? @relation(fields: [resumeEntryId], references: [id], onDelete: SetNull)
+  courseId            String?
+  course              Course?      @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  /// Snapshot of the evidence shown to the student.
+  evidenceText        String?
+  /// JSON string[]: ids of every eligible course that supports this requirement.
+  supportingCourseIds String       @default("[]")
+  position            Int
+  createdAt           DateTime     @default(now())
+
+  @@index([analysisId, status])
+  @@index([analysisId, position])
+}
+
+/// Transcript-backed content that is missing from the resume (FR-20, FR-21).
+model MissingItem {
+  id               String   @id @default(cuid())
+  analysisId       String
+  analysis         Analysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  /// COURSE | SKILL | LAB_OR_PROJECT_COURSE
+  type             String
+  name             String
+  courseId         String?
+  course           Course?  @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  /// Snapshot, e.g. "CMPE 146 Embedded Systems".
+  courseLabel      String
+  /// JSON string[] of requirement ids.
+  requirementIds   String   @default("[]")
+  /// JSON string[] snapshot of requirement texts.
+  requirementTexts String   @default("[]")
+  coversRequired   Boolean  @default(false)
+  position         Int
+  createdAt        DateTime @default(now())
+
+  recommendation Recommendation?
+
+  @@index([analysisId, position])
+}
+
+/// Exactly one recommendation per missing item (FR-24).
+model Recommendation {
+  id               String      @id @default(cuid())
+  analysisId       String
+  analysis         Analysis    @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  missingItemId    String      @unique
+  missingItem      MissingItem @relation(fields: [missingItemId], references: [id], onDelete: Cascade)
+  /// RELEVANT_COURSEWORK | SKILLS | PROJECTS
+  section          String
+  /// Wording as first suggested.
+  suggestedWording String
+  /// Current wording (the student may edit it, up to 300 characters).
+  wording          String
+  /// JSON EvidenceDTO[].
+  evidence         String      @default("[]")
+  /// PENDING | ACCEPTED | REJECTED
+  status           String      @default("PENDING")
+  /// When the student affirmed "This accurately represents my experience".
+  affirmedAt       DateTime?
+  coversRequired   Boolean     @default(false)
+  coverageCount    Int         @default(0)
+  relevanceScore   Int         @default(0)
+  rank             Int
+  /// AI | TEMPLATE (TEMPLATE when the fact guard rejected the AI wording)
+  wordingSource    String      @default("TEMPLATE")
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@index([analysisId, rank])
+  @@index([analysisId, status])
+}
+
+model ProjectIdea {
+  id                   String    @id @default(cuid())
+  analysisId           String
+  analysis             Analysis  @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  title                String
+  description          String
+  /// JSON string[] of course ids / label snapshots.
+  courseIds            String    @default("[]")
+  courseLabels         String    @default("[]")
+  /// JSON string[] of requirement ids / text snapshots.
+  requirementIds       String    @default("[]")
+  requirementTexts     String    @default("[]")
+  /// UNDER_1_WEEK | ONE_TO_FOUR_WEEKS | OVER_4_WEEKS
+  effort               String
+  /// PENDING | PLANNED | REJECTED | COMPLETED
+  status               String    @default("PENDING")
+  /// Description confirmed by the student when marking the project Completed.
+  completedDescription String?
+  confirmedAt          DateTime?
+  /// Generation round (1 = first analysis, +1 per regeneration).
+  batch                Int       @default(1)
+  position             Int
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  @@index([analysisId, status])
+  @@index([analysisId, position])
+}
+
+/// The generated resume. The uploaded original is never modified.
+model UpdatedResume {
+  id              String   @id @default(cuid())
+  sessionId       String
+  session         Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  analysisId      String   @unique
+  analysis        Analysis @relation(fields: [analysisId], references: [id], onDelete: Cascade)
+  /// JSON ResumeDocument (includes the student's preview edits).
+  content         String
+  /// JSON ChangeItem[].
+  changes         String   @default("[]")
+  /// Fingerprint of the approvals this resume was built from.
+  sourceSignature String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([sessionId])
+}
