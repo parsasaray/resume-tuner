@@ -1,4 +1,6 @@
-@import 'tailwindcss';
+/* Class names live only under src/. Limiting the scan there stops the dev server from
+   recompiling (and reloading open pages) whenever a file in docs/, scripts/ or tests/ changes. */
+@import 'tailwindcss' source('../');
 
 /*
  * Resume Tuner design tokens, taken from the team's UI design slides:
