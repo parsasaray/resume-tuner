@@ -2,9 +2,12 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tsconfigPaths from 'vite-tsconfig-paths';
 
+// RT_TEST_ID gives a test run its own database and storage folder, so several runs can go at once.
+const suffix = process.env.RT_TEST_ID ? `-${process.env.RT_TEST_ID}` : '';
+
 const testEnv = {
-  DATABASE_URL: 'file:./test-integration.db',
-  STORAGE_DIR: '.tmp/test-storage',
+  DATABASE_URL: `file:./test-integration${suffix}.db`,
+  STORAGE_DIR: `.tmp/test-storage${suffix}`,
   AI_PROVIDER: 'heuristic',
   RT_TEST_MODE: '1',
 };
