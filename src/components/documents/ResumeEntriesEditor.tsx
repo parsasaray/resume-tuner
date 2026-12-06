@@ -26,7 +26,7 @@ export function ResumeEntriesEditor({ entries }: { entries: ResumeEntryDTO[] }) 
         </a>{' '}
         Your uploaded file is never changed. Edits here only affect the analysis and the updated resume.
       </p>
-      <div className="grid gap-6">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6">
         {RESUME_SECTIONS.map((section) => (
           <SectionGroup
             key={section}
@@ -43,6 +43,11 @@ function SectionGroup({ section, entries }: { section: ResumeSectionKey; entries
   const [adding, setAdding] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
+  // The Add button mounts on the next render, so focus it after that (keyboard users stay in place).
+  const closeAddForm = () => {
+    setAdding(false);
+    requestAnimationFrame(() => addButtonRef.current?.focus());
+  };
   const label = SECTION_LABELS[section];
 
   return (
@@ -67,11 +72,8 @@ function SectionGroup({ section, entries }: { section: ResumeSectionKey; entries
           initial={{ section, text: '' }}
           send={(input) => api.createResumeEntry(input)}
           successMessage={`Entry added to ${label}.`}
-          onDone={() => {
-            setAdding(false);
-            addButtonRef.current?.focus();
-          }}
-          onCancel={() => setAdding(false)}
+          onDone={closeAddForm}
+          onCancel={closeAddForm}
         />
       ) : (
         <Button ref={addButtonRef} variant="ghost" size="sm" onClick={() => setAdding(true)}>
@@ -117,7 +119,7 @@ function EntryRow({ entry, onDeleted }: { entry: ResumeEntryDTO; onDeleted: () =
   return (
     <li className="p-3" data-testid="resume-entry">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="min-w-0 flex-1 break-words text-sm text-ink">
+        <p className="min-w-0 flex-1 text-sm text-ink [overflow-wrap:anywhere]">
           {entry.text}
           {entry.origin === 'USER' ? (
             <Badge tone="blue" className="ml-2">

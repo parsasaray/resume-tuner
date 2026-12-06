@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { toErrorBody } from '@/lib/client/api';
+import { ApiError, toErrorBody } from '@/lib/client/api';
+import { refreshAll } from '@/lib/client/hooks';
 import type { ApiErrorBody } from '@/lib/types';
 
 /**
@@ -23,6 +24,10 @@ export function useCardAction() {
       return true;
     } catch (caught) {
       setError(toErrorBody(caught));
+      // The results changed elsewhere (another tab): refetch so the page shows Out of Date and goes read-only (FR-41).
+      if (caught instanceof ApiError && (caught.code === 'ANALYSIS_STALE' || caught.code === 'ANALYSIS_RUNNING')) {
+        void refreshAll();
+      }
       return false;
     } finally {
       setBusy(null);

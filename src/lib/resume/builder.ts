@@ -218,13 +218,15 @@ export interface ResumeBlock {
   text: string;
 }
 
-/** Collapses whitespace and turns control characters (invalid in DOCX XML) into spaces. */
+/**
+ * Every character outside the XML 1.0 Char production (C0 controls, U+FFFE, U+FFFF, lone
+ * surrogates) plus tab/LF/CR and DEL. Word refuses a DOCX whose XML holds any of them.
+ */
+const NOT_XML_CHAR = /[^\u0020-\u007E\u0080-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
+
+/** Collapses whitespace and turns characters invalid in DOCX XML into spaces. */
 function cleanLine(text: string): string {
-  const visible = Array.from(text, (ch) => {
-    const code = ch.charCodeAt(0);
-    return code < 0x20 || code === 0x7f ? ' ' : ch;
-  }).join('');
-  return squash(visible);
+  return squash(text.replace(NOT_XML_CHAR, ' '));
 }
 
 /**

@@ -202,6 +202,49 @@ describe('job posting paste mode', () => {
   });
 });
 
+describe('job posting saved as pasted text', () => {
+  function pastedWorkspace() {
+    const job = { ...doc('JOB_POSTING', null, 'PASTE'), mimeType: 'text/plain', textLength: 1234 };
+    return makeWorkspace({ documents: { ...makeWorkspace().documents, job } });
+  }
+
+  it('says the pasted text is saved with its length instead of showing an empty box', () => {
+    setWorkspace(pastedWorkspace());
+    render(<DocumentsPage />);
+    const jobCard = card('job-posting');
+    expect(within(jobCard).getByLabelText('Paste text')).toBeChecked();
+    expect(within(jobCard).getByTestId('saved-paste')).toHaveTextContent('Saved: pasted text, 1,234 characters');
+    expect(within(jobCard).queryByLabelText('Job posting text')).not.toBeInTheDocument();
+    expect(within(jobCard).queryByText(/0 \/ 20,000 characters/)).not.toBeInTheDocument();
+    // The upload-or-paste choice is still there.
+    expect(within(jobCard).getByLabelText('Upload a file')).toBeInTheDocument();
+  });
+
+  it('Replace text opens an empty box with a live count; Keep saved text closes it; a save closes it', async () => {
+    setWorkspace(pastedWorkspace());
+    const user = userEvent.setup();
+    render(<DocumentsPage />);
+    const jobCard = card('job-posting');
+    await user.click(within(jobCard).getByRole('button', { name: 'Replace text' }));
+    const textarea = within(jobCard).getByLabelText('Job posting text');
+    expect(textarea).toHaveValue('');
+    expect(textarea).toHaveFocus();
+    await user.type(textarea, 'abc');
+    expect(within(jobCard).getByTestId('char-count')).toHaveTextContent('3 / 20,000 characters');
+
+    await user.click(within(jobCard).getByRole('button', { name: 'Keep saved text' }));
+    expect(within(jobCard).getByTestId('saved-paste')).toBeInTheDocument();
+    expect(mocks.api.pasteJobText).not.toHaveBeenCalled();
+
+    mocks.api.pasteJobText.mockResolvedValue({});
+    await user.click(within(jobCard).getByRole('button', { name: 'Replace text' }));
+    await user.type(within(jobCard).getByLabelText('Job posting text'), 'New posting');
+    await user.click(within(jobCard).getByRole('button', { name: 'Save job posting text' }));
+    expect(mocks.api.pasteJobText).toHaveBeenCalledWith('New posting');
+    expect(await within(jobCard).findByTestId('saved-paste')).toBeInTheDocument();
+  });
+});
+
 describe('workspace loading and errors', () => {
   it('shows a loading state', () => {
     mocks.useWorkspace.mockReturnValue({ workspace: undefined, error: undefined, isLoading: true, refresh: vi.fn() });

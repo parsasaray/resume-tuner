@@ -220,8 +220,15 @@ export async function dumpDatabase(): Promise<string> {
     prisma.projectIdea.findMany(),
     prisma.updatedResume.findMany(),
   ]);
-  return JSON.stringify(tables);
+  // Machine-made values (random ids, token hashes, random stored file names, byte sizes) are
+  // masked: they are not document content, and a random hex name such as "8b95112..." would
+  // otherwise make a "this ZIP code is stored nowhere" check fail by chance.
+  return JSON.stringify(tables, (key, value) =>
+    typeof value !== 'object' && value !== null && MACHINE_KEYS.test(key) ? '<machine>' : value,
+  );
 }
+
+const MACHINE_KEYS = /^(id|tokenHash|storedName|sizeBytes)$|Id$/;
 
 export function byText<T extends { text: string }>(items: T[], text: string): T {
   const found = items.find((i) => i.text === text);

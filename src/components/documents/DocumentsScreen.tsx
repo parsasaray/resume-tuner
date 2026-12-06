@@ -47,8 +47,8 @@ export function DocumentsScreen() {
 function DocumentsContent({ workspace }: { workspace: WorkspaceDTO }) {
   const { documents, job } = workspace;
   return (
-    <div className="grid gap-8">
-      <section aria-label="Uploads" className="grid gap-5 md:grid-cols-3">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-8 [&>*]:min-w-0">
+      <section aria-label="Uploads" className="grid grid-cols-[minmax(0,1fr)] gap-5 md:grid-cols-3 [&>*]:min-w-0">
         <FileUploadCard kind="RESUME" document={documents.resume} />
         <FileUploadCard kind="TRANSCRIPT" document={documents.transcript} />
         <JobPostingCard document={documents.job} />

@@ -15,6 +15,9 @@ import { startDownload } from './download';
 import { blankHeadingIndexes } from './editDocument';
 import { ResumePreview } from './ResumePreview';
 
+export const OUT_OF_SYNC_DOWNLOAD_REASON =
+  'Downloads and saving are paused because your approvals changed. Rebuild from current approvals first.';
+
 export const BLANK_HEADING_MESSAGE = 'Every section needs a heading. Fill in the blank heading, then try again.';
 
 type Busy = null | 'save' | 'docx' | 'pdf' | 'rebuild';
@@ -39,6 +42,7 @@ export function ResumeEditor({
   const previewRef = useRef<HTMLDivElement>(null);
   // Read by the leave warning, which must see changes before React re-renders.
   const dirtyRef = useRef(false);
+  const saveStateRef = useRef<HTMLSpanElement>(null);
 
   // A new server version (saved, rebuilt) replaces the local copy.
   if (version !== base) {
@@ -86,8 +90,17 @@ export function ResumeEditor({
   async function handleSave() {
     setBusy('save');
     setError(null);
-    if (await save()) setAnnouncement('Changes saved.');
+    const saved = await save();
+    if (saved) setAnnouncement('Changes saved.');
     setBusy(null);
+    if (saved) {
+      // Save changes is disabled once nothing is unsaved; move focus to the saved status next to it
+      // instead of letting it fall to the page body.
+      requestAnimationFrame(() => {
+        const active = document.activeElement as HTMLButtonElement | null;
+        if (!active || active === document.body || active.disabled) saveStateRef.current?.focus();
+      });
+    }
   }
 
   async function handleDownload(kind: 'docx' | 'pdf') {
@@ -95,8 +108,14 @@ export function ResumeEditor({
     setError(null);
     const saved = dirty ? await save() : true;
     if (saved) {
-      setAnnouncement(`Your ${kind.toUpperCase()} download is starting.`);
-      startDownload(DOWNLOAD_URLS[kind]);
+      try {
+        // Fetched first, so a refused download is shown here instead of replacing the app.
+        await startDownload(DOWNLOAD_URLS[kind]);
+        setAnnouncement(`Your ${kind.toUpperCase()} download is starting.`);
+      } catch (caught) {
+        setError(toErrorBody(caught));
+        setAnnouncement(`The ${kind.toUpperCase()} was not downloaded.`);
+      }
     }
     setBusy(null);
   }
@@ -120,6 +139,14 @@ export function ResumeEditor({
   }
 
   const rebuildReason = stale ? STALE_MESSAGE : analysis && !analysis.canCreateResume ? NOTHING_APPROVED_REASON : null;
+  // Downloads and Save never carry an item that is not currently approved (FR-37, FR-39).
+  const downloadReason = stale
+    ? STALE_MESSAGE
+    : analysis && !analysis.canCreateResume
+      ? NOTHING_APPROVED_REASON
+      : updatedResume.outOfSync
+        ? OUT_OF_SYNC_DOWNLOAD_REASON
+        : null;
 
   return (
     <div className="space-y-6">
@@ -142,8 +169,9 @@ export function ResumeEditor({
       <ActionBar
         dirty={dirty}
         busy={busy}
-        stale={stale}
+        blockedReason={downloadReason}
         onSave={() => void handleSave()}
+        saveStateRef={saveStateRef}
         onDownload={(kind) => void handleDownload(kind)}
       />
       {headingError ? (
@@ -153,8 +181,8 @@ export function ResumeEditor({
       ) : null}
       <ErrorNotice error={error} />
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <div ref={previewRef}>
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div ref={previewRef} className="min-w-0">
           <p className="mb-2 text-sm text-ink-soft">
             Select any line to edit it. Highlighted lines marked Added are new.
           </p>
@@ -188,36 +216,45 @@ export function ResumeEditor({
 function ActionBar({
   dirty,
   busy,
-  stale,
+  blockedReason,
   onSave,
   onDownload,
+  saveStateRef,
 }: {
+  saveStateRef: RefObject<HTMLSpanElement | null>;
   dirty: boolean;
   busy: Busy;
-  stale: boolean;
+  blockedReason: string | null;
   onSave: () => void;
   onDownload: (kind: 'docx' | 'pdf') => void;
 }) {
-  const blocked = stale || busy !== null;
+  // The button whose action is running stays enabled (Button shows it busy with aria-disabled), so a
+  // keyboard user's focus stays on it instead of falling to the page body; the others are disabled.
+  const blockedFor = (kind: Exclude<Busy, null>) => blockedReason !== null || (busy !== null && busy !== kind);
   return (
     <Card>
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="primary" onClick={() => onDownload('docx')} disabled={blocked} loading={busy === 'docx'}>
+        <Button variant="primary" onClick={() => onDownload('docx')} disabled={blockedFor('docx')} loading={busy === 'docx'}>
           Download DOCX
         </Button>
-        <Button onClick={() => onDownload('pdf')} disabled={blocked} loading={busy === 'pdf'}>
+        <Button onClick={() => onDownload('pdf')} disabled={blockedFor('pdf')} loading={busy === 'pdf'}>
           Download PDF
         </Button>
-        <Button variant="ghost" onClick={onSave} disabled={blocked || !dirty} loading={busy === 'save'}>
+        <Button
+          variant="ghost"
+          onClick={onSave}
+          disabled={blockedFor('save') || (!dirty && busy !== 'save')}
+          loading={busy === 'save'}
+        >
           Save changes
         </Button>
-        <span className="text-sm text-ink-soft" data-testid="save-state">
+        <span className="text-sm text-ink-soft outline-none" data-testid="save-state" tabIndex={-1} ref={saveStateRef}>
           {dirty ? 'You have unsaved changes. Downloads save them first.' : 'All changes saved.'}
         </span>
       </div>
-      {stale ? (
+      {blockedReason ? (
         <p className="mt-3 text-sm font-semibold text-amber-800" data-testid="stale-reason">
-          {STALE_MESSAGE}
+          {blockedReason}
         </p>
       ) : null}
       <p className="mt-3 text-sm text-ink-soft">
@@ -227,13 +264,37 @@ function ActionBar({
   );
 }
 
-/** Asks the browser to confirm leaving the page while edits are unsaved. */
+const LEAVE_WITH_UNSAVED_EDITS =
+  'You have unsaved changes in the preview. Leave this page and lose them?';
+
+/**
+ * Asks before leaving the page while edits are unsaved: the browser's own prompt for a reload or
+ * close, and a confirm for in-app links, which navigate client-side and never fire beforeunload.
+ */
 function useWarnOnLeave(dirtyRef: RefObject<boolean>) {
   useEffect(() => {
-    const handler = (event: BeforeUnloadEvent) => {
+    const onUnload = (event: BeforeUnloadEvent) => {
       if (dirtyRef.current) event.preventDefault();
     };
-    window.addEventListener('beforeunload', handler);
-    return () => window.removeEventListener('beforeunload', handler);
+    const onClick = (event: MouseEvent) => {
+      if (!dirtyRef.current || event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+      if (!(anchor instanceof HTMLAnchorElement) || anchor.hasAttribute('download')) return;
+      if (anchor.target && anchor.target !== '_self') return;
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      if (url.pathname === window.location.pathname && url.search === window.location.search) return;
+      if (!window.confirm(LEAVE_WITH_UNSAVED_EDITS)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    window.addEventListener('beforeunload', onUnload);
+    document.addEventListener('click', onClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      document.removeEventListener('click', onClick, true);
+    };
   }, [dirtyRef]);
 }

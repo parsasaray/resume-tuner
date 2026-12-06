@@ -1,7 +1,7 @@
 'use client';
 
 /** The three upload cards of screen 1: resume, unofficial transcript and job posting. */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/client/api';
 import { MAX_JOB_TEXT_CHARS, type DocumentDTO, type DocumentKind } from '@/lib/types';
 import { Button, TextArea } from '@/components/ui';
@@ -40,6 +40,10 @@ type JobMode = 'FILE' | 'PASTE';
 export function JobPostingCard({ document }: { document: DocumentDTO | null }) {
   const upload = useDocumentUpload('JOB_POSTING');
   const [mode, setMode] = useState<JobMode>(document?.source === 'PASTE' ? 'PASTE' : 'FILE');
+  // A saved paste is shown as saved; "Replace text" opens an empty box for new text.
+  const [replacingPaste, setReplacingPaste] = useState(false);
+  // Set after a save in this visit, so the new Replace text button takes focus (not on first page load).
+  const [focusReplace, setFocusReplace] = useState(false);
   const busy = !!upload.uploadingName;
 
   return (
@@ -59,8 +63,30 @@ export function JobPostingCard({ document }: { document: DocumentDTO | null }) {
           onFile={(file) => void upload.submit(file.name, () => api.uploadJobFile(file))}
           onReject={upload.reject}
         />
+      ) : document?.source === 'PASTE' && !replacingPaste ? (
+        <SavedPasteSummary
+          document={document}
+          disabled={busy}
+          autoFocus={focusReplace}
+          onReplace={() => {
+            setFocusReplace(false);
+            setReplacingPaste(true);
+          }}
+        />
       ) : (
-        <PasteJobForm busy={busy} onSave={(text) => upload.submit('Pasted text', () => api.pasteJobText(text))} />
+        <PasteJobForm
+          busy={busy}
+          autoFocus={replacingPaste}
+          onCancel={document?.source === 'PASTE' ? () => setReplacingPaste(false) : undefined}
+          onSave={async (text) => {
+            const saved = await upload.submit('Pasted text', () => api.pasteJobText(text));
+            if (saved) {
+              setReplacingPaste(false);
+              setFocusReplace(true);
+            }
+            return saved;
+          }}
+        />
       )}
     </DocumentCard>
   );
@@ -92,7 +118,56 @@ function ModeOption({
   );
 }
 
-function PasteJobForm({ busy, onSave }: { busy: boolean; onSave: (text: string) => Promise<boolean> }) {
+/** The pasted posting is saved: say so plainly instead of showing an empty box. */
+function SavedPasteSummary({
+  document,
+  disabled,
+  autoFocus,
+  onReplace,
+}: {
+  document: DocumentDTO;
+  disabled: boolean;
+  autoFocus: boolean;
+  onReplace: () => void;
+}) {
+  const count = document.textLength;
+  const replaceRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    // The paste form (with the focused Save button) was just replaced by this summary: keep keyboard focus here.
+    if (!autoFocus || disabled) return;
+    const frame = requestAnimationFrame(() => {
+      // Only rescue focus that fell to the page body; never pull it away from where the student moved it.
+      const active = window.document.activeElement;
+      if (active && active !== window.document.body) return;
+      replaceRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [autoFocus, disabled]);
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <p className="text-sm text-ink" data-testid="saved-paste">
+        Saved: pasted text
+        {typeof count === 'number' ? `, ${count.toLocaleString('en-US')} ${count === 1 ? 'character' : 'characters'}` : ''}
+      </p>
+      <Button ref={replaceRef} variant="secondary" size="sm" onClick={onReplace} disabled={disabled}>
+        Replace text
+      </Button>
+    </div>
+  );
+}
+
+function PasteJobForm({
+  busy,
+  autoFocus,
+  onCancel,
+  onSave,
+}: {
+  busy: boolean;
+  autoFocus?: boolean;
+  /** Set when a pasted posting is already saved: closes the box and keeps it. */
+  onCancel?: () => void;
+  onSave: (text: string) => Promise<boolean>;
+}) {
   const [text, setText] = useState('');
   const tooLong = text.length > MAX_JOB_TEXT_CHARS;
   const empty = text.trim().length === 0;
@@ -115,6 +190,7 @@ function PasteJobForm({ busy, onSave }: { busy: boolean; onSave: (text: string) 
         rows={8}
         value={text}
         maxChars={MAX_JOB_TEXT_CHARS}
+        autoFocus={autoFocus}
         onChange={(event) => setText(event.target.value)}
       />
       <div className="mt-3 flex flex-wrap items-center gap-3">
@@ -127,6 +203,11 @@ function PasteJobForm({ busy, onSave }: { busy: boolean; onSave: (text: string) 
         >
           Save job posting text
         </Button>
+        {onCancel ? (
+          <Button variant="ghost" onClick={onCancel} disabled={busy}>
+            Keep saved text
+          </Button>
+        ) : null}
         {reason ? (
           <p id="job-paste-reason" className="text-sm text-ink-soft" data-testid="paste-disabled-reason">
             {reason}

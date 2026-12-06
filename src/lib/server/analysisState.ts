@@ -5,6 +5,7 @@
  */
 import type { Analysis } from '@prisma/client';
 import { prisma } from '../db';
+import { config } from '../config';
 import { errors, type AppError } from '../errors';
 import { RUNNING_STATUSES, type AnalysisStatus, type AnalysisSummaryDTO } from '../types';
 import { getAnalysisTimeoutMs } from './testControl';
@@ -57,7 +58,7 @@ export async function refreshTimedOut(analysis: Analysis, now: Date = new Date()
   if (!stuck) return analysis;
   if (active) active.cancelled = true;
   const step = analysis.status === 'QUEUED' ? null : analysis.status;
-  await storeFailure(analysis.id, errors.analysisTimeout(), step);
+  await storeFailure(analysis.id, errors.analysisTimeout(config.analysisTimeoutMs), step);
   return (await prisma.analysis.findUnique({ where: { id: analysis.id } })) ?? analysis;
 }
 

@@ -20,7 +20,8 @@ export default defineConfig({
     command: 'node scripts/e2e-server.mjs',
     url: `http://localhost:${PORT}/api/health`,
     reuseExistingServer: false,
-    timeout: 180_000,
+    // A production build runs first (see scripts/e2e-server.mjs).
+    timeout: 600_000,
     env: {
       PORT: String(PORT),
       NEXT_DIST_DIR: `.next-e2e${SUFFIX}`,

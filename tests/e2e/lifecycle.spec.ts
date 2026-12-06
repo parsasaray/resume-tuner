@@ -10,6 +10,7 @@ import {
   openRecommendations,
   recommendationCards,
   runAnalysisButton,
+  TRANSCRIPT_DISPLAY_NAME,
   test,
   uploadBaseline,
   uploadCard,
@@ -68,7 +69,7 @@ test('TC-053: editing Python to Java marks the results Out of Date; running agai
 async function expectUploadsKept(page: Page) {
   await openDocuments(page);
   await expect(uploadCard(page, 'resume').getByTestId('document-name')).toHaveText('resume_A.pdf');
-  await expect(uploadCard(page, 'transcript').getByTestId('document-name')).toHaveText('transcript_A.pdf');
+  await expect(uploadCard(page, 'transcript').getByTestId('document-name')).toHaveText(TRANSCRIPT_DISPLAY_NAME);
   await expect(uploadCard(page, 'job-posting').getByTestId('document-name')).toHaveText('Pasted text');
 }
 

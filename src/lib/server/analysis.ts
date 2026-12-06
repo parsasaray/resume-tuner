@@ -10,6 +10,7 @@
  */
 import type { Analysis, Prisma } from '@prisma/client';
 import { prisma } from '../db';
+import { config } from '../config';
 import { AppError, errors } from '../errors';
 import { AiOutputError, type AiProvider } from '../ai';
 import { matchRequirements } from '../analysis/matcher';
@@ -89,7 +90,7 @@ class RunCancelledError extends Error {
 
 /** Plain-language error stored for a failed run (FR-19, FR-43). */
 export function toAnalysisError(error: unknown): AppError {
-  if (error instanceof AnalysisTimeoutError) return errors.analysisTimeout();
+  if (error instanceof AnalysisTimeoutError) return errors.analysisTimeout(config.analysisTimeoutMs);
   if (error instanceof AiOutputError || (error instanceof Error && error.name === 'AiOutputError')) {
     return errors.aiInvalidOutput();
   }
@@ -159,20 +160,20 @@ export function projectRows(analysisId: string, ideas: ProjectIdeaDraft[], batch
   }));
 }
 
-async function writeResults(tx: Prisma.TransactionClient, analysisId: string, results: RunResults): Promise<void> {
+async function writeResults(tx: Prisma.TransactionClient, analysisId: string, results: RunResults, live: LiveIds): Promise<void> {
   await tx.matchResult.createMany({
     data: results.matches.map((m, position) => ({
       analysisId,
-      requirementId: m.requirementId,
+      requirementId: liveOrNull(m.requirementId, live.requirements),
       requirementText: m.requirementText,
       priority: m.priority,
       status: m.status,
       reason: m.reason,
       evidenceType: m.evidenceType,
-      resumeEntryId: m.resumeEntryId,
-      courseId: m.courseId,
+      resumeEntryId: liveOrNull(m.resumeEntryId, live.entries),
+      courseId: liveOrNull(m.courseId, live.courses),
       evidenceText: m.evidenceText,
-      supportingCourseIds: JSON.stringify(m.supportingCourseIds),
+      supportingCourseIds: JSON.stringify(m.supportingCourseIds.filter((id) => live.courses.has(id))),
       position,
     })),
   });
@@ -184,7 +185,7 @@ async function writeResults(tx: Prisma.TransactionClient, analysisId: string, re
         analysisId,
         type: item.type,
         name: item.name,
-        courseId: item.courseId,
+        courseId: liveOrNull(item.courseId, live.courses),
         courseLabel: item.courseLabel,
         requirementIds: JSON.stringify(item.requirementIds),
         requirementTexts: JSON.stringify(item.requirementTexts),
@@ -218,15 +219,50 @@ async function writeResults(tx: Prisma.TransactionClient, analysisId: string, re
     }),
   });
 
-  await tx.projectIdea.createMany({ data: projectRows(analysisId, results.ideas, 1, 0) });
+  const ideas = results.ideas.map((idea) => ({
+    ...idea,
+    courseIds: idea.courseIds.filter((id) => live.courses.has(id)),
+    requirementIds: idea.requirementIds.filter((id) => live.requirements.has(id)),
+  }));
+  await tx.projectIdea.createMany({ data: projectRows(analysisId, ideas, 1, 0) });
+}
+
+/** Ids of the session's rows that still exist when the results are written. */
+interface LiveIds {
+  requirements: Set<string>;
+  entries: Set<string>;
+  courses: Set<string>;
+}
+
+/**
+ * FR-41: the student may delete or replace a course, entry or requirement while the
+ * run is going. Links to rows that no longer exist are dropped (the text snapshots
+ * stay), so the run still completes and shows as Out of Date instead of failing on
+ * a foreign key.
+ */
+async function readLiveIds(tx: Prisma.TransactionClient, sessionId: string): Promise<LiveIds> {
+  const [requirements, entries, courses] = await Promise.all([
+    tx.requirement.findMany({ where: { sessionId }, select: { id: true } }),
+    tx.resumeEntry.findMany({ where: { sessionId }, select: { id: true } }),
+    tx.course.findMany({ where: { sessionId }, select: { id: true } }),
+  ]);
+  return {
+    requirements: new Set(requirements.map((r) => r.id)),
+    entries: new Set(entries.map((e) => e.id)),
+    courses: new Set(courses.map((c) => c.id)),
+  };
+}
+
+function liveOrNull(id: string | null | undefined, live: Set<string>): string | null {
+  return id && live.has(id) ? id : null;
 }
 
 /** Writes everything at once, only if the run is still the live, running analysis. */
 async function finish(ctx: RunContext, results: RunResults): Promise<void> {
   await prisma.$transaction(async (tx) => {
-    const current = await tx.analysis.findUnique({ where: { id: ctx.analysisId }, select: { status: true } });
+    const current = await tx.analysis.findUnique({ where: { id: ctx.analysisId }, select: { status: true, sessionId: true } });
     if (ctx.run.cancelled || !current || !isRunningStatus(current.status)) throw new RunCancelledError();
-    await writeResults(tx, ctx.analysisId, results);
+    await writeResults(tx, ctx.analysisId, results, await readLiveIds(tx, current.sessionId));
     await tx.analysis.update({
       where: { id: ctx.analysisId },
       data: {

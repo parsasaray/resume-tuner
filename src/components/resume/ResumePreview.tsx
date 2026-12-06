@@ -6,9 +6,9 @@
  * highlighted and also carry a visible "Added" badge, so colour is not the only cue.
  */
 import { Badge, cx } from '@/components/ui';
-import { SECTION_LABELS, type ResumeDocument, type ResumeItem, type ResumeSection } from '@/lib/types';
+import { MAX_ENTRY_CHARS, MAX_RESUME_LABEL_CHARS, SECTION_LABELS, type ResumeDocument, type ResumeItem, type ResumeSection } from '@/lib/types';
 import { AutoGrowText } from './AutoGrowText';
-import { setHeaderLine, setHeading, setItemText } from './editDocument';
+import { setGroupLabel, setHeaderLine, setHeading, setItemText } from './editDocument';
 
 interface PreviewProps {
   doc: ResumeDocument;
@@ -31,6 +31,7 @@ export function ResumePreview({ doc, onChange, readOnly, invalidHeadings }: Prev
             label={`Name and contact, line ${index + 1}`}
             value={line}
             readOnly={readOnly}
+            maxLength={MAX_ENTRY_CHARS}
             onValueChange={(text) => onChange(setHeaderLine(doc, index, text))}
             className={cx('text-center', index === 0 ? 'text-2xl font-bold' : 'text-sm')}
           />
@@ -44,6 +45,7 @@ export function ResumePreview({ doc, onChange, readOnly, invalidHeadings }: Prev
           invalid={invalidHeadings.includes(sectionIndex)}
           onHeadingChange={(heading) => onChange(setHeading(doc, sectionIndex, heading))}
           onItemChange={(itemIndex, text) => onChange(setItemText(doc, sectionIndex, itemIndex, text))}
+          onGroupChange={(itemIndex, label) => onChange(setGroupLabel(doc, sectionIndex, itemIndex, label))}
         />
       ))}
     </article>
@@ -56,12 +58,14 @@ function PreviewSection({
   invalid,
   onHeadingChange,
   onItemChange,
+  onGroupChange,
 }: {
   section: ResumeSection;
   readOnly: boolean;
   invalid: boolean;
   onHeadingChange: (heading: string) => void;
   onItemChange: (itemIndex: number, text: string) => void;
+  onGroupChange: (startItemIndex: number, label: string) => void;
 }) {
   const sectionLabel = SECTION_LABELS[section.key];
   const errorId = `heading-error-${section.id}`;
@@ -73,6 +77,7 @@ function PreviewSection({
           value={section.heading}
           readOnly={readOnly}
           invalid={invalid}
+          maxLength={MAX_RESUME_LABEL_CHARS}
           aria-describedby={invalid ? errorId : undefined}
           onValueChange={onHeadingChange}
           className="text-base font-bold uppercase tracking-wide"
@@ -90,8 +95,10 @@ function PreviewSection({
             item={item}
             groupStart={startsGroup(section.items, itemIndex)}
             label={`${sectionLabel}, item ${itemIndex + 1}`}
+            groupLabel={`${sectionLabel}, sub-label before item ${itemIndex + 1}`}
             readOnly={readOnly}
             onChange={(text) => onItemChange(itemIndex, text)}
+            onGroupChange={(text) => onGroupChange(itemIndex, text)}
           />
         ))}
       </ul>
@@ -99,10 +106,10 @@ function PreviewSection({
   );
 }
 
-/** The group sub-label ("Relevant Coursework") is shown before the first item of each run. */
+/** The group sub-label ("Relevant Coursework") is shown, editable, before the first item of each run. */
 function startsGroup(items: ResumeItem[], index: number): string | null {
   const group = items[index].group;
-  if (!group) return null;
+  if (group === undefined) return null;
   return index === 0 || items[index - 1].group !== group ? group : null;
 }
 
@@ -110,23 +117,36 @@ function PreviewItem({
   item,
   groupStart,
   label,
+  groupLabel,
   readOnly,
   onChange,
+  onGroupChange,
 }: {
   item: ResumeItem;
   groupStart: string | null;
   label: string;
+  groupLabel: string;
   readOnly: boolean;
   onChange: (text: string) => void;
+  onGroupChange: (text: string) => void;
 }) {
   return (
     <li>
-      {groupStart ? <p className="mt-2 font-semibold italic">{groupStart}</p> : null}
+      {groupStart !== null ? (
+        <AutoGrowText
+          label={groupLabel}
+          value={groupStart}
+          readOnly={readOnly}
+          maxLength={MAX_RESUME_LABEL_CHARS}
+          onValueChange={onGroupChange}
+          className="mt-2 font-semibold italic"
+        />
+      ) : null}
       <div
         className={cx('flex items-start gap-2 rounded', item.added && 'rt-added pl-1')}
         data-testid={item.added ? 'added-item' : undefined}
       >
-        <AutoGrowText label={label} value={item.text} readOnly={readOnly} onValueChange={onChange} />
+        <AutoGrowText label={label} value={item.text} readOnly={readOnly} maxLength={MAX_ENTRY_CHARS} onValueChange={onChange} />
         {item.added ? (
           <Badge tone="amber" className="mt-1 font-sans">
             Added

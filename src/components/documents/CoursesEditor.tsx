@@ -22,6 +22,11 @@ const COLUMN_COUNT = 7;
 export function CoursesEditor({ courses }: { courses: CourseDTO[] }) {
   const [adding, setAdding] = useState(false);
   const addButtonRef = useRef<HTMLButtonElement>(null);
+  // The Add button mounts on the next render, so focus it after that (keyboard users stay in place).
+  const closeAddForm = () => {
+    setAdding(false);
+    requestAnimationFrame(() => addButtonRef.current?.focus());
+  };
   const sorted = [...courses].sort((a, b) => a.position - b.position);
 
   return (
@@ -33,7 +38,7 @@ export function CoursesEditor({ courses }: { courses: CourseDTO[] }) {
       {sorted.length === 0 ? (
         <p className="mb-3 text-sm text-ink-soft">No courses yet. Add a course below.</p>
       ) : (
-        <div className="mb-3 overflow-x-auto rounded-lg border border-line bg-white">
+        <div className="relative mb-3 overflow-x-auto rounded-lg border border-line bg-white">
           <table className="w-full text-left text-sm" data-testid="courses-table">
             <caption className="sr-only">
               Courses from your transcript
@@ -66,11 +71,8 @@ export function CoursesEditor({ courses }: { courses: CourseDTO[] }) {
           initial={{ code: '', title: '', units: '', term: '', grade: '' }}
           send={(input) => api.createCourse(input)}
           successMessage="Course added."
-          onDone={() => {
-            setAdding(false);
-            requestAnimationFrame(() => addButtonRef.current?.focus());
-          }}
-          onCancel={() => setAdding(false)}
+          onDone={closeAddForm}
+          onCancel={closeAddForm}
         />
       ) : (
         <Button ref={addButtonRef} variant="ghost" size="sm" onClick={() => setAdding(true)}>

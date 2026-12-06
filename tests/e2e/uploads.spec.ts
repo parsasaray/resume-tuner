@@ -110,6 +110,8 @@ test('TC-013: 20,000 pasted characters are allowed, 20,001 are blocked with the 
 
   const card = uploadCard(page, 'job-posting');
   await card.getByLabel('Paste text', { exact: true }).check();
+  // A saved paste is shown as a summary; "Replace text" opens an empty box for new text.
+  await card.getByRole('button', { name: 'Replace text' }).click();
   const box = card.getByLabel('Job posting text');
   const save = card.getByRole('button', { name: 'Save job posting text' });
 

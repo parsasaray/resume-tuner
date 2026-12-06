@@ -16,7 +16,7 @@ import type {
   resumeEntryCreateSchema,
   resumeEntryUpdateSchema,
 } from '../types';
-import type { CourseDTO, JobDTO, RequirementDTO, ResumeEntryDTO } from '../types';
+import { MAX_RESUME_LIST_LINES, type CourseDTO, type JobDTO, type RequirementDTO, type ResumeEntryDTO } from '../types';
 import { toCourseDTO, toEntryDTO, toJobDTO, toRequirementDTO } from './dto';
 import { markStale } from './stale';
 
@@ -45,7 +45,31 @@ async function nextPosition(count: Promise<{ _max: { position: number | null } }
 
 /* ---------- resume entries ---------- */
 
+/** The updated resume holds at most MAX_RESUME_LIST_LINES header lines, so the HEADER section is capped too. */
+async function requireHeaderRoom(sessionId: string): Promise<void> {
+  const count = await prisma.resumeEntry.count({ where: { sessionId, section: 'HEADER' } });
+  if (count >= MAX_RESUME_LIST_LINES) {
+    throw errors.validation(
+      `The name and contact section can hold at most ${MAX_RESUME_LIST_LINES} lines.`,
+      'Remove a name and contact line, or put this text in another section.',
+    );
+  }
+}
+
+/** Every other section is capped at MAX_RESUME_LIST_LINES entries too, so the updated resume can always hold it. */
+async function requireSectionRoom(sessionId: string, section: string): Promise<void> {
+  if (section === 'HEADER') return requireHeaderRoom(sessionId);
+  const count = await prisma.resumeEntry.count({ where: { sessionId, section: section as EntryCreate['section'] } });
+  if (count >= MAX_RESUME_LIST_LINES) {
+    throw errors.validation(
+      `A resume section can hold at most ${MAX_RESUME_LIST_LINES} lines.`,
+      'Remove a line from this section, or put this text in another section.',
+    );
+  }
+}
+
 export async function createResumeEntry(sessionId: string, input: EntryCreate): Promise<ResumeEntryDTO> {
+  await requireSectionRoom(sessionId, input.section);
   const position = await nextPosition(prisma.resumeEntry.aggregate({ where: { sessionId }, _max: { position: true } }));
   const entry = await prisma.$transaction(async (tx) => {
     const created = await tx.resumeEntry.create({ data: { sessionId, ...input, position, origin: 'USER' } });
@@ -65,6 +89,7 @@ export async function updateResumeEntry(sessionId: string, id: string, patch: En
   const entry = await findEntry(sessionId, id);
   const changes = changedFields(entry, patch);
   if (Object.keys(changes).length === 0) return toEntryDTO(entry); // a no-op edit keeps the analysis current
+  if (changes.section !== undefined) await requireSectionRoom(sessionId, changes.section);
   const updated = await prisma.$transaction(async (tx) => {
     const row = await tx.resumeEntry.update({ where: { id }, data: changes });
     await markStale(sessionId, tx);

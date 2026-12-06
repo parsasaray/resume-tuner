@@ -26,11 +26,21 @@ function readToken(request: NextRequest): string | null {
   return token && /^[a-f0-9]{64}$/.test(token) ? token : null;
 }
 
-/** The session named by the request cookie, or null. Does not touch it. */
-export async function getSession(request: NextRequest): Promise<SessionRow | null> {
+/**
+ * The session named by the request cookie, or null. Does not touch it.
+ * FR-42: a session idle past the retention limit is deleted here, even if no
+ * sweep has run yet, so a late request can never revive it.
+ */
+export async function getSession(request: NextRequest, now: Date = new Date()): Promise<SessionRow | null> {
   const token = readToken(request);
   if (!token) return null;
-  return prisma.session.findUnique({ where: { tokenHash: hashToken(token) } });
+  const session = await prisma.session.findUnique({ where: { tokenHash: hashToken(token) } });
+  if (!session) return null;
+  if (session.lastActivityAt.getTime() < now.getTime() - config.retentionMs) {
+    await deleteSessionData(session.id);
+    return null;
+  }
+  return session;
 }
 
 export async function touch(sessionId: string, now: Date = new Date()): Promise<void> {

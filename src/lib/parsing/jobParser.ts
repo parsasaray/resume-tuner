@@ -47,6 +47,9 @@ const LABELS: [string, LabelKind][] = [
   ['qualifications', 'REQUIRED'],
   ["what you'll need", 'REQUIRED'],
   ['what you need', 'REQUIRED'],
+  ["what you'll bring", 'REQUIRED'],
+  ['what you will bring', 'REQUIRED'],
+  ['what you bring', 'REQUIRED'],
   ["what we're looking for", 'REQUIRED'],
   ['what we are looking for', 'REQUIRED'],
   ['skills', 'REQUIRED'],
@@ -91,7 +94,9 @@ const LABEL_RE = new RegExp(
   'gim',
 );
 
-const BULLET_LINE = /^\s*(?:[-•*●▪◦–]\s*|\d{1,2}[.)]\s+)\S/;
+const BULLET_LINE = /^\s*(?:[-•*●▪◦–]\s*|[\p{Extended_Pictographic}\p{So}][\uFE0F\u200D]*\s*|\d{1,2}[.)]\s+)\S/u;
+/** A short colon-less heading for duties ("Key Responsibilities", "Day-to-day duties") ends a list. */
+const DUTIES_HEADING = /responsibilit|duties|what you(?:'|’|\s+wi)ll do/i;
 
 interface LabelHit {
   start: number;
@@ -118,7 +123,9 @@ function findLabels(text: string): LabelHit[] {
   for (const line of text.split('\n')) {
     const bare = line.trim().replace(/:$/, '').trim();
     const known = LABEL_KIND.get(bare.toLowerCase().replace(/’/g, "'"));
-    const unknownHeading = /:\s*$/.test(line) && !BULLET_LINE.test(line) && bare.split(/\s+/).length <= 6;
+    const unknownHeading =
+      !BULLET_LINE.test(line) &&
+      ((/:\s*$/.test(line) && bare.split(/\s+/).length <= 6) || (DUTIES_HEADING.test(bare) && bare.split(/\s+/).length <= 4));
     const alreadyFound = hits.some((hit) => hit.start >= offset && hit.start <= offset + line.length);
     if (!alreadyFound && (known || unknownHeading)) {
       hits.push({ start: offset, end: offset + line.length, kind: known ?? 'stop', inline: false });
@@ -134,8 +141,26 @@ function firstClause(text: string): string {
   return line.split(/\.(?:\s|$)/)[0].replace(/\s+/g, ' ').trim();
 }
 
-/** A sentence break: a period after a lowercase letter or digit, then a capital ("Python. We"). */
-const SENTENCE_BREAK = /(?<=[a-z0-9+#)])\.\s+(?=[A-Z])/;
+/**
+ * A sentence break: a period after a lowercase letter, digit or an acronym of 2+ capitals, then a
+ * capital ("Python. We", "RTOS. Experience"). Dotted abbreviations ("B.S. Computer", "U.S. Army") do not break.
+ */
+const SENTENCE_BREAK = /(?<=(?:[a-z0-9+#)]|\b[A-Z]{2,}))\.\s+(?=[A-Z])/;
+
+/** A line of prose that ends an unbulleted list: an EEO statement or a "We ... ." sentence. */
+const PROSE_LINE = /equal opportunity|^\s*(?:we|our|you|this)\b.*\.\s*$/i;
+
+/** The contiguous bullet lines starting at the first bullet; blank lines between bullets are allowed. */
+function bulletBlock(lines: string[]): string[] {
+  const start = lines.findIndex((line) => BULLET_LINE.test(line));
+  if (start === -1) return [];
+  const block: string[] = [];
+  for (const line of lines.slice(start)) {
+    if (BULLET_LINE.test(line)) block.push(line);
+    else if (line.trim() !== '') break;
+  }
+  return block;
+}
 
 /**
  * The group text. Inline content ("Required: Python; Git.") runs to the sentence end, plus any
@@ -144,12 +169,14 @@ const SENTENCE_BREAK = /(?<=[a-z0-9+#)])\.\s+(?=[A-Z])/;
  */
 function groupText(content: string, inline: boolean): string {
   const [first, ...rest] = content.split('\n');
-  const bullets = rest.filter((line) => BULLET_LINE.test(line));
+  const bullets = bulletBlock(rest);
   if (inline) return [first.split(SENTENCE_BREAK)[0], ...bullets].join('\n');
   if (bullets.length > 0) return bullets.join('\n');
   const lines = content.replace(/^\s*\n/, '').split('\n');
   const blank = lines.findIndex((line) => line.trim() === '');
-  return (blank === -1 ? lines : lines.slice(0, blank)).join('\n');
+  const kept = blank === -1 ? lines : lines.slice(0, blank);
+  const prose = kept.findIndex((line, index) => index > 0 && PROSE_LINE.test(line));
+  return (prose === -1 ? kept : kept.slice(0, prose)).join('\n');
 }
 
 const PREFERRED_HINT = /\b(?:preferred|a plus|is a plus|nice to have|nice-to-have|bonus)\b/i;
@@ -169,6 +196,7 @@ function cleanItem(text: string): string {
   let item = text
     .replace(/^\s*\d{1,2}[.)]\s+/, '')
     .replace(/^[\s•●◦▪*–—-]+/, '')
+    .replace(/^[\s\p{Extended_Pictographic}\p{So}\uFE0F\u200D]+/u, '')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^(?:and|or)\s+/i, '')

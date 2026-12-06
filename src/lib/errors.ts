@@ -47,6 +47,13 @@ const ALLOWED_TYPES: Record<DocumentKind, string> = {
   JOB_POSTING: 'a PDF, DOCX, or TXT file',
 };
 
+/**
+ * Refused download or save while the approvals differ from the ones the updated
+ * resume was built from: its stored content may hold items that are no longer approved.
+ */
+export const RESUME_OUT_OF_SYNC_MESSAGE = 'Your approvals changed since this updated resume was created.';
+export const RESUME_OUT_OF_SYNC_ACTION = 'Select Rebuild from current approvals, then download again.';
+
 export const errors = {
   noFile: (kind: DocumentKind) =>
     new AppError('NO_FILE', 400, `No ${DOC_NAME[kind]} file was received.`, `Choose ${ALLOWED_TYPES[kind]} and upload it again.`),
@@ -135,11 +142,15 @@ export const errors = {
       'Select Retry to run it again. Your uploaded documents are still here.',
     ),
 
-  analysisTimeout: () =>
+  /**
+   * limitMs is the configured limit (ANALYSIS_TIMEOUT_MS), so the message states the limit actually applied.
+   * The test-control override only shortens runs in tests and keeps the configured wording.
+   */
+  analysisTimeout: (limitMs: number = ANALYSIS_TIMEOUT_SECONDS * 1000) =>
     new AppError(
       'ANALYSIS_TIMEOUT',
       504,
-      `The analysis took longer than ${ANALYSIS_TIMEOUT_SECONDS} seconds and was stopped.`,
+      `The analysis took longer than ${describeLimit(limitMs)} and was stopped.`,
       'Select Retry to run it again. Your uploaded documents are still here.',
     ),
 
@@ -202,6 +213,9 @@ export const errors = {
       'Select Create Updated Resume on the Review step first.',
     ),
 
+  resumeOutOfSync: () =>
+    new AppError('RESUME_OUT_OF_SYNC', 409, RESUME_OUT_OF_SYNC_MESSAGE, RESUME_OUT_OF_SYNC_ACTION),
+
   noProjectBasis: () =>
     new AppError(
       'NO_PROJECT_BASIS',
@@ -231,3 +245,10 @@ export const NETWORK_ERROR: ApiErrorBody = {
   message: "We couldn't reach Resume Tuner.",
   action: 'Check your connection and try again. Nothing you uploaded was lost.',
 };
+
+/** "120 seconds", "1 second", or "300 milliseconds" for a limit under one second. */
+function describeLimit(limitMs: number): string {
+  if (limitMs < 1000) return `${Math.max(1, Math.round(limitMs))} milliseconds`;
+  const seconds = Math.round(limitMs / 1000);
+  return seconds === 1 ? '1 second' : `${seconds} seconds`;
+}

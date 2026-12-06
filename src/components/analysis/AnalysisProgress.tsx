@@ -27,9 +27,30 @@ function percentDone(steps: AnalysisStepDTO[]): number {
   return Math.round((done / steps.length) * 100);
 }
 
-export function AnalysisProgress({ steps }: { steps: AnalysisStepDTO[] }) {
+export function AnalysisProgress({ steps, failed = false }: { steps: AnalysisStepDTO[]; failed?: boolean }) {
   const percent = percentDone(steps);
   const current = steps.find((step) => step.state === 'IN_PROGRESS');
+  const rows = (
+    <ol className="divide-y divide-line rounded-lg border border-line">
+      {steps.map((step) => (
+        <li key={step.key} data-testid="progress-row" className="flex items-center justify-between gap-3 px-4 py-3">
+          <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+            {step.state === 'IN_PROGRESS' && !failed ? <Spinner size="sm" /> : null}
+            {step.label}
+          </span>
+          <Badge tone={STEP_TONE[step.state]}>{STEP_TEXT[step.state]}</Badge>
+        </li>
+      ))}
+    </ol>
+  );
+  if (failed) {
+    // A failed run is not running: no progress bar or live updates, just the stages with the failed one marked.
+    return (
+      <Card title="Analysis stages" description="The stage marked Failed did not finish. Retry runs the analysis again.">
+        <div data-testid="analysis-stages">{rows}</div>
+      </Card>
+    );
+  }
   return (
     <Card
       title="Analyzing your documents"
@@ -49,17 +70,7 @@ export function AnalysisProgress({ steps }: { steps: AnalysisStepDTO[] }) {
 
       <div role="status" aria-live="polite" data-testid="analysis-progress" className="mt-4">
         <p className="sr-only">{current ? `${current.label}: in progress.` : 'Starting the analysis.'}</p>
-        <ol className="divide-y divide-line rounded-lg border border-line">
-          {steps.map((step) => (
-            <li key={step.key} data-testid="progress-row" className="flex items-center justify-between gap-3 px-4 py-3">
-              <span className="flex items-center gap-2 text-sm font-semibold text-ink">
-                {step.state === 'IN_PROGRESS' ? <Spinner size="sm" /> : null}
-                {step.label}
-              </span>
-              <Badge tone={STEP_TONE[step.state]}>{STEP_TEXT[step.state]}</Badge>
-            </li>
-          ))}
-        </ol>
+        {rows}
       </div>
     </Card>
   );

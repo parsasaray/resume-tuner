@@ -137,6 +137,7 @@ function FailedState({
           </Button>
         }
       />
+      {analysis.steps.length > 0 ? <AnalysisProgress steps={analysis.steps} failed /> : null}
       {/* FR-19: retrying never needs a new upload. */}
       <p className="text-sm text-ink-soft">
         Your uploaded documents are still here, so you do not need to upload them again.

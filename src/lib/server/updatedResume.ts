@@ -74,6 +74,19 @@ async function requireApprovedAnalysis(sessionId: string): Promise<{ analysis: A
   return { analysis, current };
 }
 
+// The error lives in errors.ts; re-exported here for existing imports.
+export { RESUME_OUT_OF_SYNC_ACTION, RESUME_OUT_OF_SYNC_MESSAGE } from '../errors';
+
+/**
+ * The saved row, refused when it was built from different approvals than the current ones:
+ * the stored content may hold items that are no longer approved, and must never reach a file.
+ */
+async function requireInSyncRow(analysisId: string, current: Approvals): Promise<UpdatedResume> {
+  const row = await requireResumeRow(analysisId);
+  if (row.sourceSignature !== approvalSignature(current)) throw errors.resumeOutOfSync();
+  return row;
+}
+
 /** Creates the updated resume, or rebuilds it (replacing preview edits) from the current approvals. */
 export async function createUpdatedResume(sessionId: string): Promise<UpdatedResumeDTO> {
   const { analysis, current } = await requireApprovedAnalysis(sessionId);
@@ -108,7 +121,7 @@ async function requireResumeRow(analysisId: string): Promise<UpdatedResume> {
 /** FR-38: saves preview edits. The content is validated by the route with updatedResumePatchSchema. */
 export async function saveUpdatedResume(sessionId: string, content: ResumeDocument): Promise<UpdatedResumeDTO> {
   const { analysis, current } = await requireApprovedAnalysis(sessionId);
-  await requireResumeRow(analysis.id);
+  await requireInSyncRow(analysis.id, current);
   const row = await prisma.updatedResume.update({
     where: { analysisId: analysis.id },
     data: { content: JSON.stringify(content) },
@@ -116,10 +129,10 @@ export async function saveUpdatedResume(sessionId: string, content: ResumeDocume
   return toDTO(row, current);
 }
 
-/** FR-39: renders the SAVED content (preview edits included). */
+/** FR-39: renders the SAVED content (preview edits included), only while it matches the current approvals. */
 export async function renderUpdatedResume(sessionId: string, format: DownloadFormat): Promise<Buffer> {
-  const { analysis } = await requireApprovedAnalysis(sessionId);
-  const row = await requireResumeRow(analysis.id);
+  const { analysis, current } = await requireApprovedAnalysis(sessionId);
+  const row = await requireInSyncRow(analysis.id, current);
   const parsed = resumeDocumentSchema.safeParse(parseContent(row.content));
   // Content built by the builder can exceed the edit limits (e.g. many header lines); render it as stored.
   const content = parsed.success ? parsed.data : parseContent(row.content);

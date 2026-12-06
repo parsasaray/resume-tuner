@@ -102,6 +102,23 @@ describe('24-hour cleanup (FR-42, TC-056)', () => {
     expect(existsSync(path.join(config.storageDir, sessionId))).toBe(false);
   });
 
+  it('a request from a session idle past 24 h deletes it instead of reviving it, even when the sweep is skipped', async () => {
+    const client = new Client();
+    const { body } = await client.start();
+    await client.uploadFixture('resume', 'resume_A.pdf');
+    // Make the opportunistic sweep think it just ran, so only the session check can catch this.
+    (globalThis as { __rtLastSweep?: number }).__rtLastSweep = Date.now() + HOUR;
+    try {
+      await prisma.session.update({ where: { id: body.sessionId }, data: { lastActivityAt: new Date(Date.now() - 24 * HOUR - 60_000) } });
+      expectError(await client.call(routes.extracted.GET, '/api/extracted'), 401, 'NO_SESSION');
+      expect(await prisma.session.count({ where: { id: body.sessionId } })).toBe(0);
+      expect(await prisma.resumeEntry.count({ where: { sessionId: body.sessionId } })).toBe(0);
+      expect(existsSync(path.join(config.storageDir, body.sessionId))).toBe(false);
+    } finally {
+      (globalThis as { __rtLastSweep?: number }).__rtLastSweep = 0;
+    }
+  });
+
   it('activity resets the clock', async () => {
     const { client, sessionId } = await fullSession();
     await prisma.session.update({ where: { id: sessionId }, data: { lastActivityAt: new Date(Date.now() - 23 * HOUR) } });

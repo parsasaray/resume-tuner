@@ -174,6 +174,39 @@ describe('transcript upload (FR-5, FR-6, FR-9)', () => {
     ]);
   });
 
+  it('FR-9: never stores or returns a student ID typed into a file name', async () => {
+    const client = new Client();
+    const { body } = await client.start();
+    const transcript = await client.upload<TranscriptUpload>('transcript', 'Alex_Chen_SID-A1234567_123456789_transcript.pdf', readFixture('transcript_A.pdf'));
+    expect(transcript.status, transcript.text).toBe(200);
+    expect(transcript.body.document.originalName).toBe('Unofficial transcript.pdf');
+    const resume = await client.upload<ResumeUpload>('resume', 'Alex_Chen_123456789_resume.pdf', readFixture('resume_A.pdf'));
+    expect(resume.status, resume.text).toBe(200);
+    expect(resume.body.document.originalName).not.toContain('123456789');
+    expect(resume.body.document.originalName).toContain('resume.pdf');
+    const job = await client.upload<JobUpload>('job', '123-45-6789.txt', readFixture('job_A.txt'));
+    expect(job.status, job.text).toBe(200);
+    expect(job.body.document.originalName).not.toContain('6789');
+    const docs = await prisma.document.findMany({ where: { sessionId: body.sessionId } });
+    const stored = JSON.stringify(docs);
+    for (const value of ['123456789', 'A1234567', '123-45-6789']) expect(stored).not.toContain(value);
+  });
+
+  it('reports how many characters of a pasted posting were saved', async () => {
+    const client = new Client();
+    await client.start();
+    const text = 'Embedded Software Intern\nRequired: Python and C.';
+    const res = await client.paste(text);
+    expect(res.status, res.text).toBe(200);
+    const pasted = res.body.document as DocumentDTO;
+    expect(pasted.textLength).toBe(text.length);
+    const ws = await client.workspace();
+    expect(ws.body.documents.job?.textLength).toBe(text.length);
+    // A file upload has no text length.
+    const file = await client.uploadFixture<JobUpload>('job', 'job_A.txt');
+    expect(file.body.document.textLength).toBeUndefined();
+  });
+
   it('never writes the transcript file to disk', async () => {
     const client = new Client();
     const { body } = await client.start();

@@ -148,6 +148,14 @@ export async function openDocuments(page: Page) {
 
 export type UploadFile = string | { name: string; mimeType: string; buffer: Buffer };
 
+/** FR-9: a transcript's own file name may hold the student ID, so the app never stores it and shows this instead. */
+export const TRANSCRIPT_DISPLAY_NAME = 'Unofficial transcript.pdf';
+
+/** The name a card shows for an uploaded file. */
+export function shownName(kind: CardKind, name: string): string {
+  return kind === 'transcript' ? TRANSCRIPT_DISPLAY_NAME : name;
+}
+
 /** Chooses a file in a card's picker (the job card is switched to "Upload a file" first). */
 export async function chooseFile(page: Page, kind: CardKind, file: UploadFile) {
   const card = uploadCard(page, kind);
@@ -158,7 +166,7 @@ export async function chooseFile(page: Page, kind: CardKind, file: UploadFile) {
 /** Uploads a file and waits until the card lists it with no error. */
 export async function uploadOk(page: Page, kind: CardKind, file: UploadFile) {
   await chooseFile(page, kind, file);
-  const name = typeof file === 'string' ? file : file.name;
+  const name = shownName(kind, typeof file === 'string' ? file : file.name);
   const card = uploadCard(page, kind);
   await expect(card.getByTestId('document-name')).toHaveText(name, { timeout: SLOW });
   await expect(card.getByTestId('error-notice')).toHaveCount(0);
@@ -170,7 +178,7 @@ export async function uploadRejected(page: Page, kind: CardKind, file: UploadFil
   const card = uploadCard(page, kind);
   const notice = card.getByTestId('error-notice');
   await expect(notice).toBeVisible({ timeout: SLOW });
-  if (keptName) await expect(card.getByTestId('document-name')).toHaveText(keptName);
+  if (keptName) await expect(card.getByTestId('document-name')).toHaveText(shownName(kind, keptName));
   else await expect(card.getByTestId('document-name')).toHaveCount(0);
   return notice;
 }
@@ -179,6 +187,9 @@ export async function uploadRejected(page: Page, kind: CardKind, file: UploadFil
 export async function pasteJob(page: Page, text: string) {
   const card = uploadCard(page, 'job-posting');
   await card.getByLabel('Paste text', { exact: true }).check();
+  // A posting pasted earlier is shown as a summary; "Replace text" opens the box again.
+  const replace = card.getByRole('button', { name: 'Replace text' });
+  if (await replace.isVisible()) await replace.click();
   await card.getByLabel('Job posting text').fill(text);
   await card.getByRole('button', { name: 'Save job posting text' }).click();
   await expect(card.getByTestId('document-name')).toHaveText('Pasted text', { timeout: SLOW });

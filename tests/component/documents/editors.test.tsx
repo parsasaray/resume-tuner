@@ -259,6 +259,35 @@ describe('job posting and requirements (FR-11 to FR-13)', () => {
   });
 });
 
+describe('focus after the add forms close (keyboard use)', () => {
+  it('returns focus to the Add button after adding a resume entry', async () => {
+    const user = setup();
+    const skills = screen.getByTestId('resume-section-skills');
+    await user.click(within(skills).getByRole('button', { name: 'Add entry to Skills' }));
+    await user.type(within(skills).getByLabelText('Entry text'), 'C++');
+    await user.click(within(skills).getByRole('button', { name: 'Add entry' }));
+    await waitFor(() => expect(within(skills).getByRole('button', { name: 'Add entry to Skills' })).toHaveFocus());
+  });
+
+  it('returns focus to the Add button after Escape or Cancel in every add form', async () => {
+    const user = setup();
+    const skills = screen.getByTestId('resume-section-skills');
+    await user.click(within(skills).getByRole('button', { name: 'Add entry to Skills' }));
+    await user.click(within(skills).getByLabelText('Entry text'));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(within(skills).getByRole('button', { name: 'Add entry to Skills' })).toHaveFocus());
+
+    await user.click(screen.getByRole('button', { name: 'Add course' }));
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add course' })).toHaveFocus());
+
+    await user.click(screen.getByRole('button', { name: 'Add requirement' }));
+    await user.click(screen.getByLabelText('Requirement'));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add requirement' })).toHaveFocus());
+  });
+});
+
 describe('empty documents', () => {
   it('asks for each document before showing its editor', () => {
     setWorkspace(

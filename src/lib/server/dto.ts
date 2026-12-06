@@ -41,7 +41,8 @@ export function parseList<T = string>(value: string | null | undefined): T[] {
   }
 }
 
-export function toDocumentDTO(doc: Document): DocumentDTO {
+/** `savedText` is the stored job text, used to report the length of a pasted posting. */
+export function toDocumentDTO(doc: Document, savedText?: string | null): DocumentDTO {
   return {
     id: doc.id,
     kind: doc.kind as DocumentKind,
@@ -50,6 +51,7 @@ export function toDocumentDTO(doc: Document): DocumentDTO {
     mimeType: doc.mimeType,
     sizeBytes: doc.sizeBytes,
     updatedAt: doc.updatedAt.toISOString(),
+    ...(doc.source === 'PASTE' && typeof savedText === 'string' ? { textLength: savedText.length } : {}),
   };
 }
 

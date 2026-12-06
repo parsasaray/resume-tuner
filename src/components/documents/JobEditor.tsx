@@ -74,6 +74,11 @@ function RequirementsList({ requirements }: { requirements: RequirementDTO[] }) 
   const [adding, setAdding] = useState(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const addButtonRef = useRef<HTMLButtonElement>(null);
+  // The Add button mounts on the next render, so focus it after that (keyboard users stay in place).
+  const closeAddForm = () => {
+    setAdding(false);
+    requestAnimationFrame(() => addButtonRef.current?.focus());
+  };
   const sorted = [...requirements].sort((a, b) => a.position - b.position);
 
   return (
@@ -104,11 +109,8 @@ function RequirementsList({ requirements }: { requirements: RequirementDTO[] }) 
           initial={{ text: '', priority: 'REQUIRED' }}
           send={(input) => api.createRequirement(input)}
           successMessage="Requirement added."
-          onDone={() => {
-            setAdding(false);
-            requestAnimationFrame(() => addButtonRef.current?.focus());
-          }}
-          onCancel={() => setAdding(false)}
+          onDone={closeAddForm}
+          onCancel={closeAddForm}
         />
       ) : (
         <Button ref={addButtonRef} variant="ghost" size="sm" onClick={() => setAdding(true)}>
@@ -163,7 +165,7 @@ function RequirementRow({ requirement, onDeleted }: { requirement: RequirementDT
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-sm text-ink">
           <Badge tone={requirement.priority === 'REQUIRED' ? 'navy' : 'blue'}>{PRIORITY_LABELS[requirement.priority]}</Badge>
-          <span className="break-words">{requirement.text}</span>
+          <span className="[overflow-wrap:anywhere]">{requirement.text}</span>
         </p>
         <div className="flex flex-wrap gap-1">
           <Button

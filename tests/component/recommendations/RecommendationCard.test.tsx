@@ -53,6 +53,24 @@ describe('RecommendationCard', () => {
     expect(await screen.findByText('Recommendation accepted.')).toBeInTheDocument();
   });
 
+  it('blocks Accept while the wording has an unsaved edit, and says why (FR-33)', async () => {
+    render(<RecommendationCard recommendation={makeRecommendation()} onChange={onChange} />);
+    await userEvent.click(screen.getByRole('checkbox', { name: ACCEPT_AFFIRMATION }));
+    const accept = screen.getByRole('button', { name: 'Accept' });
+    expect(accept).toBeEnabled();
+
+    setWording('My edited wording');
+    expect(accept).toBeDisabled();
+    expect(screen.getByTestId('accept-unsaved-reason')).toHaveTextContent('Save or undo your wording change first.');
+    await userEvent.click(accept);
+    expect(api.updateRecommendation).not.toHaveBeenCalled();
+
+    // Undoing the edit makes Accept available again.
+    setWording(makeRecommendation().wording);
+    expect(accept).toBeEnabled();
+    expect(screen.queryByTestId('accept-unsaved-reason')).not.toBeInTheDocument();
+  });
+
   it('allows 300 characters of wording and blocks 301 (FR-33)', async () => {
     const saved = makeRecommendation({ wording: 'a'.repeat(300) });
     vi.mocked(api.updateRecommendation).mockResolvedValue({ recommendation: saved });

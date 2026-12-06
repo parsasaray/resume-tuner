@@ -7,6 +7,7 @@ import {
   generateProjectIdeas,
   guardProjectIdeas,
   isSameIdea,
+  projectEntryTitle,
 } from '@/lib/analysis/projects';
 import type { ProjectContext } from '@/lib/analysis/types';
 import { baselineMatches, baselineProjectContext, courses, fakeProvider, notFound, resumeA } from './fixtures';
@@ -74,6 +75,45 @@ describe('guardProjectIdeas', () => {
   it('rejects avoided titles and duplicates inside the batch', () => {
     expect(guardProjectIdeas([good], baselineProjectContext(['embedded sensor logger']))).toEqual([]);
     expect(guardProjectIdeas([good, { ...good, title: 'Embedded Sensor Loggers' }], ctx)).toHaveLength(1);
+  });
+});
+
+describe('guardProjectIdeas: resume projects worded differently (FR-29, TC-038)', () => {
+  const withProject = (text: string): ProjectContext => ({
+    ...baselineProjectContext(),
+    resumeEntries: [...resumeA.filter((e) => e.section !== 'PROJECTS'), { section: 'PROJECTS', text }],
+  });
+
+  it('cuts the entry title at a parenthesis or comma', () => {
+    expect(projectEntryTitle('Weather Dashboard (Python, Flask)')).toBe('Weather Dashboard');
+    expect(projectEntryTitle('Weather Dashboard, Python and Flask')).toBe('Weather Dashboard');
+  });
+
+  it.each<[string, string]>([
+    ['Weather Dashboard - Built a Python dashboard.', 'Python Weather Dashboard'],
+    ['Weather Dashboard (Python, Flask)', 'Weather Dashboard'],
+    ['Weather Dashboard (Python, Flask)', 'Embedded Weather Dashboard'],
+    ['Smart Home - Built an Embedded Sensor Logger with alerts.', 'Embedded Sensor Logger'],
+  ])('resume "%s" blocks idea "%s"', (entry, title) => {
+    expect(guardProjectIdeas([{ ...good, title }], withProject(entry))).toEqual([]);
+  });
+
+  it('a one-word resume project title does not block every related idea', () => {
+    expect(guardProjectIdeas([{ ...good, title: 'Embedded Robot Logger' }], withProject('Robot'))).toHaveLength(1);
+  });
+});
+
+describe('guardProjectIdeas: near-copies of rejected ideas (FR-30, TC-039)', () => {
+  const embedded = { ...good, title: 'Embedded Starter Kit' };
+  it('blocks a rejected title with a word dropped or added', () => {
+    const ctx = { ...baselineProjectContext(['Embedded Development Starter Kit']), rejectedTitles: ['Embedded Development Starter Kit'] };
+    expect(guardProjectIdeas([embedded], ctx)).toEqual([]);
+    const ctx2 = { ...baselineProjectContext(['Embedded Starter Kit']), rejectedTitles: ['Embedded Starter Kit'] };
+    expect(guardProjectIdeas([{ ...good, title: 'Embedded Development Starter Kit' }], ctx2)).toEqual([]);
+  });
+
+  it('keeps the looser test for titles that were only shown, not rejected', () => {
+    expect(guardProjectIdeas([embedded], baselineProjectContext(['Embedded Development Starter Kit']))).toHaveLength(1);
   });
 });
 

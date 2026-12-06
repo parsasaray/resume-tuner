@@ -6,7 +6,7 @@ import './globals.css';
 import { AppShell } from '@/components/AppShell';
 
 export const metadata: Metadata = {
-  title: 'Resume Tuner',
+  title: { default: 'Resume Tuner', template: '%s | Resume Tuner' },
   description:
     'Compare your resume and unofficial transcript with a job posting, and add only what your own documents support.',
 };

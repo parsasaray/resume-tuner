@@ -137,4 +137,15 @@ describe('parseJobPosting (FR-11)', () => {
   it('uses the first short line as the title when there is no label', () => {
     expect(parseJobPosting('Hardware Intern\nRequired: Verilog').title).toBe('Hardware Intern');
   });
+  it('dotted abbreviations (B.S., U.S.) do not end an inline list; an acronym before a sentence does', () => {
+    const texts = (t: string) => parseJobPosting(t).requirements.map((r) => r.text);
+    expect(texts('Required: B.S. Computer Science, Python')).toEqual(['B.S. Computer Science', 'Python']);
+    expect(texts('Required: U.S. Army clearance; Linux')).toEqual(['U.S. Army clearance', 'Linux']);
+    expect(texts('Required: Python, SQL. We pay well.')).toEqual(['Python', 'SQL']);
+  });
+
+  it('keeps only the bullet block right under a heading and strips emoji bullets', () => {
+    const job = parseJobPosting("What you'll bring\n✅ SQL\n\n🔹 Excel\nDay-to-day duties\n- File reports");
+    expect(job.requirements.map((r) => r.text)).toEqual(['SQL', 'Excel']);
+  });
 });

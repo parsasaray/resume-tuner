@@ -60,6 +60,8 @@ export function RecommendationCard({ recommendation, disabledReason, onChange }:
 
   const locked = !!disabledReason;
   const saveProblem = wordingProblem(draft, rec.wording);
+  // FR-33: Accept uses the stored wording, so an unsaved edit must be saved or undone first.
+  const unsavedWording = draft.trim() !== rec.wording.trim();
 
   async function changeStatus(status: RecStatus) {
     const input = status === 'ACCEPTED' ? { status, affirmed: true } : { status };
@@ -168,7 +170,7 @@ export function RecommendationCard({ recommendation, disabledReason, onChange }:
               variant="primary"
               size="sm"
               onClick={() => changeStatus('ACCEPTED')}
-              disabled={locked || !affirmed || busy !== null}
+              disabled={locked || !affirmed || unsavedWording || busy !== null}
               loading={busy === 'ACCEPTED'}
             >
               Accept
@@ -200,6 +202,11 @@ export function RecommendationCard({ recommendation, disabledReason, onChange }:
         {!locked && rec.status !== 'ACCEPTED' && !affirmed ? (
           <p className="mt-2 text-sm text-ink-soft" data-testid="accept-reason">
             To accept, check the box &ldquo;{ACCEPT_AFFIRMATION}&rdquo;.
+          </p>
+        ) : null}
+        {!locked && rec.status !== 'ACCEPTED' && unsavedWording ? (
+          <p className="mt-2 text-sm text-ink-soft" data-testid="accept-unsaved-reason">
+            Save or undo your wording change first.
           </p>
         ) : null}
       </div>

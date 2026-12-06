@@ -3,7 +3,8 @@
  * from the supporting course, the requirements it covers, the item name and a short
  * neutral list. Anything else (numbers, tools, results, claims) is rejected.
  */
-import { contentTokens, tokenize } from '../text/normalize';
+import { contentTokens, normalizeText, tokenize } from '../text/normalize';
+import type { CourseStatus, MissingType } from '../types';
 import { MAX_WORDING_CHARS } from '../types';
 
 export interface WordingGuardResult {
@@ -11,11 +12,29 @@ export interface WordingGuardResult {
   reasons: string[];
 }
 
-/** Neutral words that add no facts. */
+/**
+ * Neutral words that add no facts. Status and kind words ("in progress", "completed", "project") are not here:
+ * they state a fact, so they are only allowed through `contextNeutralWords` for a course that supports them.
+ */
 const NEUTRAL_WORDS = [
-  'coursework', 'course', 'courses', 'relevant', 'lab', 'work', 'covering', 'including', 'in', 'progress',
-  'completed', 'through', 'topics', 'concepts', 'fundamentals', 'project', 'class', 'study', 'studied',
+  'coursework', 'course', 'courses', 'relevant', 'lab', 'work', 'covering', 'including', 'in',
+  'through', 'topics', 'concepts', 'fundamentals', 'class', 'study', 'studied',
 ];
+
+/**
+ * Words that are true for this course and item only: "in progress" for an In Progress course, "completed" for a
+ * Completed one, "project" for a Lab or Project Course item or a Project/Capstone course (FR-25).
+ */
+export function contextNeutralWords(
+  type: MissingType,
+  course: { title: string; status: CourseStatus },
+): string[] {
+  const words: string[] = [];
+  if (course.status === 'IN_PROGRESS') words.push('progress');
+  if (course.status === 'COMPLETED') words.push('completed');
+  if (type === 'LAB_OR_PROJECT_COURSE' || /\b(project|projects|capstone)\b/i.test(course.title)) words.push('project');
+  return words;
+}
 
 /** Achievement, leadership and expertise words. Rejected unless the allowed texts use the word themselves. */
 const CLAIM_WORDS = new Set([
@@ -26,15 +45,16 @@ const CLAIM_WORDS = new Set([
   'outperformed', 'record', 'top', 'best', 'successfully', 'excellence', 'excellent',
 ]);
 
-const NUMBER_PATTERN = /\d+(?:\.\d+)?%?/g;
+/** Any Unicode decimal digits, after NFKC (so fullwidth digits become ASCII and others stay digits). */
+const NUMBER_PATTERN = /\p{Nd}+(?:\.\p{Nd}+)?%?/gu;
 
 function numbersIn(text: string): string[] {
-  return text.match(NUMBER_PATTERN) ?? [];
+  return normalizeText(text).match(NUMBER_PATTERN) ?? [];
 }
 
 /** Stemmed vocabulary, plus joined course codes so "CMPE146" counts like "CMPE 146". */
-function allowedVocabulary(texts: string[]): Set<string> {
-  const vocab = new Set(contentTokens(NEUTRAL_WORDS.join(' ')));
+function allowedVocabulary(texts: string[], neutral: string[]): Set<string> {
+  const vocab = new Set(contentTokens([...NEUTRAL_WORDS, ...neutral].join(' ')));
   for (const text of texts) {
     for (const token of contentTokens(text)) vocab.add(token);
     const raw = tokenize(text);
@@ -73,15 +93,29 @@ function checkVocabulary(text: string, vocab: Set<string>, reasons: string[]): v
 }
 
 /**
- * Rejects wording that contains: any number not present in the allowed sources; any content word (after stemming)
- * that is not in the allowed vocabulary; achievement or leadership claims; more than one line; over 300 characters.
+ * The tokenizer only sees a-z and 0-9, so a letter or digit outside that alphabet (Cyrillic, Arabic-Indic digits)
+ * would never be checked. Reject any such character unless the allowed texts use it too (accented titles).
  */
-export function guardWording(wording: string, allowed: { texts: string[] }): WordingGuardResult {
+function checkForeignCharacters(text: string, allowedTexts: string[], reasons: string[]): void {
+  const allowed = new Set(normalizeText(allowedTexts.join(' ')));
+  const foreign = [...normalizeText(text)].filter((ch) => /[\p{L}\p{N}]/u.test(ch) && !/[a-z0-9]/.test(ch) && !allowed.has(ch));
+  if (foreign.length > 0) {
+    reasons.push(`The wording uses characters not found in the course or requirement: ${[...new Set(foreign)].join(', ')}.`);
+  }
+}
+
+/**
+ * Rejects wording that contains: any number not present in the allowed sources; any content word (after stemming)
+ * that is not in the allowed vocabulary (plus `neutral`, from `contextNeutralWords`); any letter or digit outside
+ * a-z and 0-9 that the allowed texts do not use; achievement or leadership claims; more than one line; over 300 characters.
+ */
+export function guardWording(wording: string, allowed: { texts: string[]; neutral?: string[] }): WordingGuardResult {
   const reasons: string[] = [];
   checkShape(wording, reasons);
   if (wording.trim()) {
-    const vocab = allowedVocabulary(allowed.texts);
+    const vocab = allowedVocabulary(allowed.texts, allowed.neutral ?? []);
     checkNumbers(wording, allowed.texts, reasons);
+    checkForeignCharacters(wording, allowed.texts, reasons);
     checkClaims(wording, vocab, reasons);
     checkVocabulary(wording, vocab, reasons);
   }

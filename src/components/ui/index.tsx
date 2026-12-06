@@ -28,11 +28,13 @@ export function cx(...parts: (string | false | null | undefined)[]): string {
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 const BUTTON_STYLES: Record<ButtonVariant, string> = {
-  primary: 'bg-teal-700 text-white hover:bg-teal-800 disabled:bg-paper-dark disabled:text-ink-faint',
+  primary:
+    'bg-teal-700 text-white hover:bg-teal-800 disabled:bg-paper-dark disabled:text-ink-faint aria-disabled:bg-paper-dark aria-disabled:text-ink-faint',
   secondary:
-    'bg-white text-ink border border-line-strong hover:bg-paper disabled:bg-paper-dark disabled:text-ink-faint',
-  ghost: 'text-teal-800 hover:bg-teal-50 disabled:text-ink-faint',
-  danger: 'bg-white text-red-800 border border-red-700 hover:bg-red-50 disabled:text-ink-faint disabled:border-line',
+    'bg-white text-ink border border-line-strong hover:bg-paper disabled:bg-paper-dark disabled:text-ink-faint aria-disabled:bg-paper-dark aria-disabled:text-ink-faint',
+  ghost: 'text-teal-800 hover:bg-teal-50 disabled:text-ink-faint aria-disabled:text-ink-faint',
+  danger:
+    'bg-white text-red-800 border border-red-700 hover:bg-red-50 disabled:text-ink-faint disabled:border-line aria-disabled:text-ink-faint aria-disabled:border-line',
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -43,18 +45,29 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'secondary', size = 'md', loading = false, disabled, className, children, type = 'button', ...rest },
+  { variant = 'secondary', size = 'md', loading = false, disabled, className, children, type = 'button', onClick, ...rest },
   ref,
 ) {
+  // While loading the button stays focusable (aria-disabled, not the native attribute) so keyboard focus
+  // is not dropped on the body; clicks and form submits are ignored instead.
+  const busy = loading && !disabled;
   return (
     <button
       ref={ref}
       type={type}
-      disabled={disabled || loading}
+      disabled={disabled}
+      aria-disabled={busy || undefined}
       aria-busy={loading || undefined}
+      onClick={(event) => {
+        if (busy) {
+          event.preventDefault();
+          return;
+        }
+        onClick?.(event);
+      }}
       className={cx(
         'inline-flex items-center justify-center gap-2 rounded-full font-semibold transition-colors',
-        'disabled:cursor-not-allowed',
+        'disabled:cursor-not-allowed aria-disabled:cursor-wait',
         size === 'sm' ? 'px-3 py-1 text-sm' : 'px-4 py-2 text-sm',
         BUTTON_STYLES[variant],
         className,

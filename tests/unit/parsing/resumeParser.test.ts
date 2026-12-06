@@ -85,3 +85,36 @@ describe('parseResume (FR-3)', () => {
     expect(parseResume('  \n ')).toEqual([]);
   });
 });
+
+describe('parseResume headings (review fix)', () => {
+  it('recognises title-case headings with "&" and common section names', () => {
+    const text = [
+      'Alex',
+      'PROJECTS',
+      'Weather Dashboard',
+      'Research Experience',
+      'Lab Assistant - FPGA testing',
+      'Skills & Interests',
+      'Git, Linux',
+      'Embedded Systems Projects',
+      'Line Follower Robot',
+    ].join('\n');
+    expect(parseResume(text)).toEqual([
+      { section: 'HEADER', text: 'Alex' },
+      { section: 'PROJECTS', text: 'Weather Dashboard' },
+      { section: 'EXPERIENCE', text: 'Lab Assistant - FPGA testing' },
+      { section: 'SKILLS', text: 'Git' },
+      { section: 'SKILLS', text: 'Linux' },
+      { section: 'PROJECTS', text: 'Line Follower Robot' },
+    ]);
+  });
+
+  it('keeps short entries that end in a heading word inside their own section', () => {
+    const text = ['SKILLS', 'Soft Skills', 'EXPERIENCE', 'User Experience Intern', 'PROJECTS', 'Skill Tracker App'].join('\n');
+    expect(parseResume(text).map((entry) => `${entry.section}:${entry.text}`)).toEqual([
+      'SKILLS:Soft Skills',
+      'EXPERIENCE:User Experience Intern',
+      'PROJECTS:Skill Tracker App',
+    ]);
+  });
+});

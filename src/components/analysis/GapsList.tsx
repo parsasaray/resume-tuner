@@ -19,7 +19,7 @@ export function GapsList({ gaps }: { gaps: MatchResultDTO[] }) {
           <ul className="mt-3 divide-y divide-line">
             {gaps.map((gap) => (
               <li key={gap.id} data-testid="gap-item" className="flex flex-wrap items-center gap-2 py-2">
-                <span className="font-semibold text-ink">{gap.requirementText}</span>
+                <span className="min-w-0 max-w-full font-semibold text-ink [overflow-wrap:anywhere]">{gap.requirementText}</span>
                 <PriorityBadge priority={gap.priority} />
               </li>
             ))}

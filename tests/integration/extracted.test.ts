@@ -15,6 +15,30 @@ type CourseRes = { course: CourseDTO };
 type RequirementRes = { requirement: RequirementDTO };
 
 describe('resume entries (FR-4)', () => {
+  it('FR-38: every section is capped at 200 entries, so the updated resume can always hold it', async () => {
+    const { client, entries } = await setupBaseline();
+    const { sessionId } = await prisma.resumeEntry.findUniqueOrThrow({ where: { id: entries[0].id } });
+    await prisma.resumeEntry.createMany({
+      data: Array.from({ length: 200 - (await prisma.resumeEntry.count({ where: { sessionId, section: 'PROJECTS' } })) }, (_, i) => ({
+        sessionId,
+        section: 'PROJECTS',
+        text: `Archive ${i + 1}`,
+        position: 9000 + i,
+        origin: 'USER',
+      })),
+    });
+    const add = await client.call(routes.entries.POST, '/api/resume-entries', { method: 'POST', json: { section: 'PROJECTS', text: 'One more' } });
+    expectError(add, 400, 'VALIDATION');
+    expect((add.body as { error: { message: string } }).error.message).toBe('A resume section can hold at most 200 lines.');
+    expect(await prisma.resumeEntry.count({ where: { sessionId, section: 'PROJECTS' } })).toBe(200);
+    // Moving an entry into the full section is refused too; another section still takes new lines.
+    const skill = await prisma.resumeEntry.findFirstOrThrow({ where: { sessionId, section: 'SKILLS' } });
+    const move = await client.call(routes.entry.PATCH, `/api/resume-entries/${skill.id}`, { method: 'PATCH', json: { section: 'PROJECTS' }, id: skill.id });
+    expectError(move, 400, 'VALIDATION');
+    const other = await client.call(routes.entries.POST, '/api/resume-entries', { method: 'POST', json: { section: 'SKILLS', text: 'Rust' } });
+    expect(other.status, other.text).toBe(201);
+  });
+
   it('TC-004: edit, delete and add entries; the stored original file is unchanged', async () => {
     const { client, entries } = await setupBaseline();
     const original = await client.call<Buffer>(routes.resumeOriginal.GET, '/api/documents/resume/original');

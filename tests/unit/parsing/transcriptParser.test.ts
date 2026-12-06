@@ -76,3 +76,76 @@ describe('gradeToStatus and normalizeGrade', () => {
     expect(normalizeGrade(' b+ ')).toBe('B+');
   });
 });
+
+describe('parseTranscript review fixes', () => {
+  it('finds the grade among extra numeric columns (attempted, earned, grade, points)', () => {
+    expect(parseTranscript('MATH 42 Discrete Math 3.00 0.00 F 0.000\nCMPE 146 Embedded Systems 3.00 3.00 A 12.000')).toEqual([
+      { code: 'MATH 42', title: 'Discrete Math', units: 3, term: null, grade: 'F' },
+      { code: 'CMPE 146', title: 'Embedded Systems', units: 3, term: null, grade: 'A' },
+    ]);
+    expect(gradeToStatus('F')).toBe('NOT_CREDITED');
+  });
+
+  it('takes a grade written before the units out of the title', () => {
+    expect(parseTranscript('CS 46B Data Structures A 3.0')).toEqual([
+      { code: 'CS 46B', title: 'Data Structures', units: 3, term: null, grade: 'A' },
+    ]);
+  });
+
+  it('keeps title words that only look like grades', () => {
+    expect(parseTranscript('CS 49C Programming in C 3.0\nPHYS 50 Physics I 4.0').map((course) => [course.title, course.grade])).toEqual([
+      ['Programming in C', null],
+      ['Physics I', null],
+    ]);
+  });
+
+  it('applies a term heading to the courses under it until the next heading', () => {
+    const text = [
+      'Fall 2025',
+      'CMPE 146 Embedded Systems 3.00 3.00 A 12.000',
+      'MATH 42 Discrete Math 3.00 0.00 F 0.000',
+      'Spring 2026 Term',
+      'CMPE 126 Data Structures 3.0 B',
+      'EE 90 Circuits 3 units Summer 2026 A',
+    ].join('\n');
+    expect(parseTranscript(text).map((course) => [course.code, course.term])).toEqual([
+      ['CMPE 146', 'Fall 2025'],
+      ['MATH 42', 'Fall 2025'],
+      ['CMPE 126', 'Spring 2026'],
+      ['EE 90', 'Summer 2026'],
+    ]);
+  });
+
+  it('reads hyphenated course codes', () => {
+    expect(parseTranscript('CMPE-146 Embedded Systems 3 units Fall 2026 A')).toEqual([
+      { code: 'CMPE 146', title: 'Embedded Systems', units: 3, term: 'Fall 2026', grade: 'A' },
+    ]);
+  });
+
+  it('splits two courses merged onto one line by a two-column layout', () => {
+    expect(parseTranscript('CMPE 146 Embedded Systems 3.0 A MATH 42 Discrete Math 3.0 B')).toEqual([
+      { code: 'CMPE 146', title: 'Embedded Systems', units: 3, term: null, grade: 'A' },
+      { code: 'MATH 42', title: 'Discrete Math', units: 3, term: null, grade: 'B' },
+    ]);
+  });
+});
+
+describe('grade markers, integer units and term layouts', () => {
+  it('keeps the grade before a repeat marker, but not before stray title text', () => {
+    expect(parseTranscript('CS 154 Formal Languages 3.0 F R')[0]).toMatchObject({ grade: 'F', units: 3 });
+    expect(parseTranscript('CS 154 Formal Languages 3.0 F Honors Section')[0].grade).toBeNull();
+  });
+
+  it('a title ending in a number with nothing after it is unchanged', () => {
+    expect(parseTranscript('MATH 31 Calculus 2')[0]).toMatchObject({ title: 'Calculus 2', units: null, grade: null });
+  });
+
+  it('a lowercase "cr" is still a unit word', () => {
+    expect(parseTranscript('CS 46A Intro to Programming 4 cr A')[0]).toMatchObject({ units: 4, grade: 'A' });
+  });
+
+  it('two term headings on one line give each column its own term; the next single heading resets both', () => {
+    const text = ['Fall 2024 Spring 2025', 'CMPE 102 Assembly Language 3.0 A CMPE 110 Electronics 3.0 B', 'Fall 2025', 'CMPE 120 Computer Organization 3.0 A CMPE 124 Digital Design 3.0 B'].join('\n');
+    expect(parseTranscript(text).map((c) => c.term)).toEqual(['Fall 2024', 'Spring 2025', 'Fall 2025', 'Fall 2025']);
+  });
+});

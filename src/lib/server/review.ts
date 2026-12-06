@@ -41,6 +41,11 @@ function checkedText(value: string | undefined, what: string): string | undefine
 /* ---------- recommendations ---------- */
 
 export async function updateRecommendation(sessionId: string, id: string, patch: RecommendationPatch): Promise<RecommendationDTO> {
+  // Under the session lock, so the stale check and the write cannot interleave with a regeneration.
+  return withSessionLock(sessionId, () => applyRecommendationPatch(sessionId, id, patch));
+}
+
+async function applyRecommendationPatch(sessionId: string, id: string, patch: RecommendationPatch): Promise<RecommendationDTO> {
   const analysis = await requireCurrentAnalysis(sessionId);
   const rec = await prisma.recommendation.findFirst({ where: { id, analysisId: analysis.id } });
   if (!rec) throw errors.notFound('recommendation');
@@ -73,6 +78,11 @@ function completionData(patch: ProjectPatch): { status: string; completedDescrip
 }
 
 export async function updateProject(sessionId: string, id: string, patch: ProjectPatch): Promise<ProjectIdeaDTO> {
+  // Under the session lock, so a status change cannot land while a regeneration is replacing Pending ideas (FR-30).
+  return withSessionLock(sessionId, () => applyProjectPatch(sessionId, id, patch));
+}
+
+async function applyProjectPatch(sessionId: string, id: string, patch: ProjectPatch): Promise<ProjectIdeaDTO> {
   const analysis = await requireCurrentAnalysis(sessionId);
   const idea = await prisma.projectIdea.findFirst({ where: { id, analysisId: analysis.id } });
   if (!idea) throw errors.notFound('project idea');
@@ -102,7 +112,7 @@ export function regenerationCount(pending: number, keptActive: number): number {
   return Math.max(0, Math.min(wanted, MAX_PROJECT_IDEAS - keptActive));
 }
 
-async function regenerationContext(sessionId: string, analysisId: string, avoidTitles: string[]) {
+async function regenerationContext(sessionId: string, analysisId: string, avoidTitles: string[], rejectedTitles: string[]) {
   const [matchRows, courses, entries] = await Promise.all([
     prisma.matchResult.findMany({ where: { analysisId }, orderBy: { position: 'asc' } }),
     prisma.course.findMany({ where: { sessionId }, orderBy: { position: 'asc' } }),
@@ -128,6 +138,7 @@ async function regenerationContext(sessionId: string, analysisId: string, avoidT
     courses: courses.map((c) => ({ id: c.id, code: c.code, title: c.title, status: c.status as CourseStatus })),
     resumeEntries: entries.map((e) => ({ section: e.section as ResumeSectionKey, text: e.text })),
     avoidTitles,
+    rejectedTitles,
   };
 }
 
@@ -143,29 +154,38 @@ export async function regenerateProjects(sessionId: string): Promise<{ projectId
     const avoidTitles = [...new Set([...parseList(analysis.suggestedTitles), ...ideas.map((i) => i.title)])];
     let result: Awaited<ReturnType<typeof generateProjectIdeas>>;
     try {
-      result = await generateProjectIdeas(getServerAiProvider(), await regenerationContext(sessionId, analysis.id, avoidTitles), count);
+      // Rejected ideas get a stricter check than other past titles, so a near-copy cannot come back (FR-30).
+      const rejectedTitles = ideas.filter((i) => i.status === 'REJECTED').map((i) => i.title);
+      const ctx = await regenerationContext(sessionId, analysis.id, avoidTitles, rejectedTitles);
+      result = await generateProjectIdeas(getServerAiProvider(), ctx, count);
     } catch (error) {
       throw error instanceof AiOutputError ? errors.aiInvalidOutput() : errors.analysisFailed();
     }
 
+    let note = result.note;
     await prisma.$transaction(async (tx) => {
+      // Re-read inside the transaction: never go past five active ideas, even if a status changed meanwhile.
+      const now = await tx.projectIdea.findMany({ where: { analysisId: analysis.id } });
+      const keptNow = now.filter((i) => i.status === 'PLANNED' || i.status === 'COMPLETED').length;
+      const inserted = result.ideas.slice(0, Math.max(0, MAX_PROJECT_IDEAS - keptNow));
+      if (inserted.length < result.ideas.length) note = null;
       // With no new idea to offer, keep the Pending ones instead of leaving the student with nothing.
-      if (result.ideas.length > 0) {
+      if (inserted.length > 0) {
         await tx.projectIdea.deleteMany({ where: { analysisId: analysis.id, status: 'PENDING' } });
-        const batch = Math.max(1, ...ideas.map((i) => i.batch)) + 1;
-        const firstPosition = Math.max(-1, ...ideas.map((i) => i.position)) + 1;
-        await tx.projectIdea.createMany({ data: projectRows(analysis.id, result.ideas, batch, firstPosition) });
+        const batch = Math.max(1, ...now.map((i) => i.batch)) + 1;
+        const firstPosition = Math.max(-1, ...now.map((i) => i.position)) + 1;
+        await tx.projectIdea.createMany({ data: projectRows(analysis.id, inserted, batch, firstPosition) });
       }
       await tx.analysis.update({
         where: { id: analysis.id },
         data: {
-          projectNote: result.note,
-          suggestedTitles: JSON.stringify([...avoidTitles, ...result.ideas.map((i) => i.title)]),
+          projectNote: note,
+          suggestedTitles: JSON.stringify([...avoidTitles, ...inserted.map((i) => i.title)]),
         },
       });
     });
 
     const current = await prisma.projectIdea.findMany({ where: { analysisId: analysis.id }, orderBy: { position: 'asc' } });
-    return { projectIdeas: current.map(toProjectDTO), projectNote: result.note };
+    return { projectIdeas: current.map(toProjectDTO), projectNote: note };
   });
 }

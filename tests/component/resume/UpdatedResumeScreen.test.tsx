@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AI_NOTICE, LAYOUT_NOTICE, STALE_MESSAGE, type AnalysisDTO, type UpdatedResumeDTO } from '@/lib/types';
 import { makeAnalysis, makeUpdatedResume } from '../review/fixtures';
+import { NOTHING_APPROVED_REASON } from '@/components/review/CreateResumePanel';
+import { OUT_OF_SYNC_DOWNLOAD_REASON } from '@/components/resume/ResumeEditor';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), back: vi.fn() }),
@@ -85,7 +87,7 @@ describe('UpdatedResumeScreen', () => {
       expect(item).toHaveClass('rt-added');
       expect(item).toHaveTextContent('Added');
     }
-    expect(within(preview).getByText('Relevant Coursework')).toBeInTheDocument();
+    expect(within(preview).getByLabelText('Education, sub-label before item 2')).toHaveValue('Relevant Coursework');
     expect(screen.getByLabelText('Education, item 2')).toHaveValue('CMPE 146 Embedded Systems');
     expect(screen.getByLabelText('Name and contact, line 1')).toHaveValue('Alex Chen');
   });
@@ -182,5 +184,66 @@ describe('UpdatedResumeScreen', () => {
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Rebuild from current approvals' })).toBeDisabled();
     expect(screen.getByTestId('stale-reason')).toHaveTextContent(STALE_MESSAGE);
+  });
+
+  it('disables downloads and saving with the reason, and offers Rebuild, when approvals changed (FR-37, FR-39)', async () => {
+    hookState.updatedResume = makeUpdatedResume({ outOfSync: true });
+    render(<UpdatedResumeScreen />);
+    expect(screen.getByRole('button', { name: 'Download DOCX' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Download PDF' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(screen.getByTestId('stale-reason')).toHaveTextContent(OUT_OF_SYNC_DOWNLOAD_REASON);
+    expect(screen.getByRole('button', { name: 'Rebuild from current approvals' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Download DOCX' }));
+    expect(downloadMock).not.toHaveBeenCalled();
+  });
+
+  it('disables downloads with the reason when nothing is approved any more', () => {
+    hookState.analysis = makeAnalysis({ canCreateResume: false });
+    hookState.updatedResume = makeUpdatedResume({ outOfSync: true });
+    render(<UpdatedResumeScreen />);
+    expect(screen.getByRole('button', { name: 'Download PDF' })).toBeDisabled();
+    expect(screen.getByTestId('stale-reason')).toHaveTextContent(NOTHING_APPROVED_REASON);
+  });
+
+  it('shows a refused download in the page instead of leaving the app', async () => {
+    downloadMock.mockRejectedValueOnce(new Error('refused'));
+    render(<UpdatedResumeScreen />);
+    await userEvent.click(screen.getByRole('button', { name: 'Download PDF' }));
+    expect(await screen.findByTestId('error-notice')).toHaveTextContent('Something failed.');
+    expect(screen.getByTestId('resume-live')).toHaveTextContent('The PDF was not downloaded.');
+    expect(screen.getByTestId('resume-preview')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download PDF' })).toBeEnabled();
+  });
+
+  it('lets the student edit the Relevant Coursework sub-label, and saves it (FR-38)', async () => {
+    render(<UpdatedResumeScreen />);
+    const label = screen.getByLabelText('Education, sub-label before item 2');
+    await userEvent.clear(label);
+    expect(screen.getByLabelText('Education, sub-label before item 2')).toHaveValue('');
+    await userEvent.type(label, 'Selected Coursework');
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(apiMock.saveUpdatedResume).toHaveBeenCalledTimes(1));
+    const sent = apiMock.saveUpdatedResume.mock.calls[0][0] as UpdatedResumeDTO['content'];
+    expect(sent.sections[0].items[1].group).toBe('Selected Coursework');
+    expect(sent.sections[0].items[0].group).toBeUndefined();
+  });
+
+  it('keeps every preview field on one line, as in the downloads: Enter is ignored, pasted breaks become spaces', async () => {
+    render(<UpdatedResumeScreen />);
+    const name = screen.getByLabelText('Name and contact, line 1');
+    await userEvent.click(name);
+    await userEvent.keyboard('{End}{Enter}San Jose');
+    expect(name).toHaveValue('Alex ChenSan Jose');
+    await userEvent.clear(name);
+    await userEvent.paste('Alex Chen\nSan Jose, CA');
+    expect(name).toHaveValue('Alex Chen San Jose, CA');
+  });
+
+  it('limits field lengths to what the server accepts', () => {
+    render(<UpdatedResumeScreen />);
+    expect(screen.getByLabelText('Skills section heading')).toHaveAttribute('maxLength', '80');
+    expect(screen.getByLabelText('Skills, item 1')).toHaveAttribute('maxLength', '500');
+    expect(screen.getByLabelText('Name and contact, line 1')).toHaveAttribute('maxLength', '500');
   });
 });

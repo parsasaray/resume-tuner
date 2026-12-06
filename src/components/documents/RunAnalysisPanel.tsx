@@ -6,7 +6,7 @@
  * when results already exist or are Out of Date (FR-41).
  */
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, toErrorBody } from '@/lib/client/api';
 import {
@@ -34,6 +34,7 @@ export function RunAnalysisPanel({
   const [error, setError] = useState<ApiErrorBody | null>(null);
   // A ref, not state: two clicks in the same frame must not start two runs (TC-059).
   const started = useRef(false);
+  const staleAnnouncement = useStaleAnnouncement(!!analysis?.stale);
 
   async function run() {
     if (started.current || !readiness.canRun) return;
@@ -76,8 +77,25 @@ export function RunAnalysisPanel({
         </p>
       </div>
       <ErrorNotice error={error} className="mt-4" />
+      {/* Its own live region, so the change to Out of Date is heard even when an action message
+          ("Entry deleted.") is announced at the same moment. */}
+      <p role="status" aria-live="polite" className="sr-only" data-testid="stale-live-region">
+        {staleAnnouncement}
+      </p>
     </Card>
   );
+}
+
+/** Text for the live region when the results turn Out of Date while the page is open (FR-41). */
+function useStaleAnnouncement(stale: boolean): string {
+  const [text, setText] = useState('');
+  const previous = useRef(stale);
+  useEffect(() => {
+    if (stale && !previous.current) setText(`Your analysis results are now ${STALE_LABEL}. ${STALE_MESSAGE}`);
+    if (!stale) setText('');
+    previous.current = stale;
+  }, [stale]);
+  return text;
 }
 
 function ExistingAnalysisNote({ analysis }: { analysis: AnalysisSummaryDTO | null }) {

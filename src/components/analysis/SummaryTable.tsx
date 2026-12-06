@@ -11,7 +11,7 @@ export function SummaryTable({ summary }: { summary: SummaryCountsDTO }) {
   ] as const;
   return (
     <Card title="Summary">
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full text-left text-sm" data-testid="summary-table">
           <caption className="sr-only">Number of requirements in each status, by priority</caption>
           <thead>

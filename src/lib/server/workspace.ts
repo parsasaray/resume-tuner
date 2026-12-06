@@ -66,7 +66,7 @@ export async function getExtracted(sessionId: string): Promise<ExtractedDTO> {
   ]);
   const byKind = (kind: string) => {
     const doc = documents.find((d) => d.kind === kind);
-    return doc ? toDocumentDTO(doc) : null;
+    return doc ? toDocumentDTO(doc, kind === 'JOB_POSTING' ? job?.rawText : null) : null;
   };
   return {
     documents: { resume: byKind('RESUME'), transcript: byKind('TRANSCRIPT'), job: byKind('JOB_POSTING') },

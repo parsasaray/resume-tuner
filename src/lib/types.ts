@@ -219,13 +219,23 @@ export const projectPatchSchema = z.object({
 /* Updated resume document                                             */
 /* ------------------------------------------------------------------ */
 
+/** Longest section heading or sub-label in the updated resume (the preview fields use it as maxLength). */
+export const MAX_RESUME_LABEL_CHARS = 80;
+/** Most header lines in the updated resume, and most resume entries a student can put in one section. */
+export const MAX_RESUME_LIST_LINES = 200;
+/**
+ * Most items per section in the updated resume. The builder appends accepted recommendations and completed
+ * projects to up to MAX_RESUME_LIST_LINES original entries, so this leaves headroom for those additions (FR-38).
+ */
+export const MAX_RESUME_SECTION_ITEMS = 1000;
+
 export const resumeItemSchema = z.object({
   id: z.string().min(1).max(80),
-  text: z.string().max(MAX_ENTRY_CHARS),
+  text: z.string().max(MAX_ENTRY_CHARS, `Each resume line must be ${MAX_ENTRY_CHARS} characters or fewer.`),
   /** True for items added by Resume Tuner (highlighted in the preview). */
   added: z.boolean(),
-  /** Optional sub-label; consecutive items with the same group render under it (e.g. "Relevant Coursework"). */
-  group: z.string().max(80).optional(),
+  /** Optional sub-label; consecutive items with the same group render under it (e.g. "Relevant Coursework"). Blank prints nothing. */
+  group: z.string().max(MAX_RESUME_LABEL_CHARS, `A sub-label must be ${MAX_RESUME_LABEL_CHARS} characters or fewer.`).optional(),
   source: z.object({ type: z.enum(['RECOMMENDATION', 'PROJECT']), id: z.string() }).optional(),
 });
 export type ResumeItem = z.infer<typeof resumeItemSchema>;
@@ -233,17 +243,24 @@ export type ResumeItem = z.infer<typeof resumeItemSchema>;
 export const resumeSectionSchema = z.object({
   id: z.string().min(1).max(80),
   key: z.enum(['EDUCATION', 'SKILLS', 'PROJECTS', 'EXPERIENCE', 'OTHER']),
-  heading: z.string().trim().min(1, 'A section heading cannot be blank.').max(80),
+  heading: z
+    .string()
+    .trim()
+    .min(1, 'A section heading cannot be blank.')
+    .max(MAX_RESUME_LABEL_CHARS, `A section heading must be ${MAX_RESUME_LABEL_CHARS} characters or fewer.`),
   /** True when Resume Tuner created this section because the original had none. */
   created: z.boolean(),
-  items: z.array(resumeItemSchema).max(200),
+  items: z.array(resumeItemSchema).max(MAX_RESUME_SECTION_ITEMS, `A section can hold at most ${MAX_RESUME_SECTION_ITEMS} lines.`),
 });
 export type ResumeSection = z.infer<typeof resumeSectionSchema>;
 
 export const resumeDocumentSchema = z.object({
   /** Name and contact lines, top of the page. */
-  header: z.array(z.string().max(MAX_ENTRY_CHARS)).max(10),
-  sections: z.array(resumeSectionSchema).max(12),
+  // The builder copies every HEADER entry, so this limit must cover what it can produce (FR-38).
+  header: z
+    .array(z.string().max(MAX_ENTRY_CHARS, `Each name and contact line must be ${MAX_ENTRY_CHARS} characters or fewer.`))
+    .max(MAX_RESUME_LIST_LINES, `The name and contact area can hold at most ${MAX_RESUME_LIST_LINES} lines.`),
+  sections: z.array(resumeSectionSchema).max(12, 'The resume can hold at most 12 sections.'),
 });
 export type ResumeDocument = z.infer<typeof resumeDocumentSchema>;
 
@@ -281,6 +298,8 @@ export interface DocumentDTO {
   mimeType: string;
   sizeBytes: number;
   updatedAt: string;
+  /** Pasted job text only: how many characters are saved (after privacy filtering). */
+  textLength?: number | null;
 }
 
 export interface ResumeEntryDTO {

@@ -3,7 +3,9 @@
  * only ids and text that really exist in the student's documents survive.
  */
 import type { ParsedCourse, ParsedJob, ParsedResumeEntry, RawMatch } from '../ai/provider';
-import { containsCourseCode, firstSentence, normalizeText } from '../text/normalize';
+import { parseResume } from '../parsing/resumeParser';
+import { normalizeGrade, parseCourseLine, parseTranscript } from '../parsing/transcriptParser';
+import { firstSentence, normalizeCourseCode, normalizeText } from '../text/normalize';
 import { SECTION_LABELS, type MatchStatus, type ResumeSectionKey } from '../types';
 import {
   courseLabel,
@@ -13,6 +15,7 @@ import {
   type GuardedMatch,
   type MatchContext,
 } from './types';
+import { guardWording } from './wordingGuard';
 
 export { courseLabel };
 export type { GuardedMatch, MatchContext };
@@ -59,6 +62,30 @@ function unique(ids: string[]): string[] {
   return [...new Set(ids)];
 }
 
+/** Neutral words a reason may use to connect the requirement to its evidence. */
+const REASON_WORDS = 'you your resume lists listed list mentions mentioned shows show covers covered transcript course under section entry';
+
+/** Things that look like course codes ("CMPE 146", "MATH30"). */
+const CODE_LIKE = /\b([A-Za-z]{2,6})\s?(\d{1,4}[A-Za-z]{0,2})\b/g;
+
+/**
+ * A provider reason survives only when it passes guardWording against the requirement and the kept
+ * evidence (no invented tools, numbers or claims) and names no course other than the kept ones.
+ */
+function reasonIsSupported(reason: string, requirementText: string, entries: AnalysisResumeEntry[], courses: AnalysisCourse[]): boolean {
+  const keptCodes = new Set(courses.map((c) => normalizeCourseCode(c.code)));
+  for (const m of reason.matchAll(CODE_LIKE)) {
+    if (!keptCodes.has(normalizeCourseCode(`${m[1]}${m[2]}`))) return false;
+  }
+  const texts = [
+    requirementText,
+    REASON_WORDS,
+    ...entries.flatMap((e) => [e.text, SECTION_LABELS[e.section]]),
+    ...courses.map((c) => courseLabel(c)),
+  ];
+  return guardWording(reason, { texts }).ok;
+}
+
 /** Exactly one GuardedMatch per requirement, in requirement order. */
 export function guardMatches(raw: RawMatch[], ctx: MatchContext): GuardedMatch[] {
   // HEADER entries are never evidence; Not Credited courses never support anything (FR-7).
@@ -95,10 +122,17 @@ export function guardMatches(raw: RawMatch[], ctx: MatchContext): GuardedMatch[]
       return { ...base, status: 'NOT_FOUND', reason: NOT_FOUND_REASON, evidenceType: null, resumeEntryId: null, courseId: null, evidenceText: null };
     }
 
-    // The provider's own reason is kept only when nothing it cited was dropped and the status stands.
+    // The provider's own reason is kept only when nothing it cited was dropped, the status stands,
+    // and the sentence states nothing beyond the requirement and the kept evidence.
     const nothingDropped = entries.length === proposedEntryIds.length && courses.length === proposedCourseIds.length;
     const providerReason = proposal ? firstSentence(proposal.reason) : '';
-    if (proposal && providerReason && nothingDropped && impliedStatus(proposal) === match.status) {
+    if (
+      proposal &&
+      providerReason &&
+      nothingDropped &&
+      impliedStatus(proposal) === match.status &&
+      reasonIsSupported(providerReason, requirement.text, entries, courses)
+    ) {
       match.reason = providerReason;
     }
     return match;
@@ -112,31 +146,122 @@ function flat(text: string): string {
   return normalizeText(text);
 }
 
-function occursIn(source: string, text: string): boolean {
-  const needle = flat(text);
-  return needle.length > 0 && source.includes(needle);
+/** Words only (keeps + # and inner dots for "C++", "C#", "node.js"); a sentence-ending dot is dropped. */
+function phraseForm(text: string): string {
+  return flat(text)
+    .replace(/[^a-z0-9+#.]+/g, ' ')
+    .replace(/\.+(?=\s|$)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-/** Keeps only extracted items whose text really occurs in the source text. */
+/** Padded phrase form (whole-phrase checks, so "Java" does not occur in "JavaScript"), built once per document so each check is a single substring search. */
+function paddedPhrase(text: string): string {
+  return ` ${phraseForm(text)} `;
+}
+
+/** Whole-phrase occurrence of `needle` in a haystack already turned into paddedPhrase form. */
+function inPadded(padded: string, needle: string): boolean {
+  const n = phraseForm(needle);
+  return n.length > 0 && padded.includes(` ${n} `);
+}
+
+/**
+ * Keeps only extracted items whose text really occurs in the source text (as a whole phrase).
+ * Text that occurs only in the header block (before the first section heading) is always HEADER,
+ * whatever section the provider gave it, so a name or contact line never becomes evidence.
+ * The source, body and header texts are normalised once, so a long document stays fast.
+ */
 export function guardExtractedResume(entries: ParsedResumeEntry[], sourceText: string): ParsedResumeEntry[] {
-  const source = flat(sourceText);
-  return entries.filter((entry) => occursIn(source, entry.text));
+  const source = paddedPhrase(sourceText);
+  const parsed = parseResume(sourceText);
+  const headers = parsed.filter((e) => e.section === 'HEADER').map((e) => paddedPhrase(e.text));
+  const body = paddedPhrase(
+    parsed
+      .filter((e) => e.section !== 'HEADER')
+      .map((e) => e.text)
+      .join('\n'),
+  );
+  return entries
+    .filter((entry) => inPadded(source, entry.text))
+    .map((entry) => {
+      if (entry.section === 'HEADER') return entry;
+      const inHeader = headers.some((h) => inPadded(h, entry.text));
+      return inHeader && !inPadded(body, entry.text) ? { ...entry, section: 'HEADER' as const } : entry;
+    });
 }
 
-/** A course survives only when its code occurs in the source (and its title too, when it has one). */
+interface SourceRow {
+  row: ParsedCourse;
+  /** The line in paddedPhrase form, for the title check. */
+  line: string;
+}
+
+function rowKey(course: ParsedCourse): string {
+  return `${normalizeCourseCode(course.code)}|${course.title}|${course.grade ?? ''}`;
+}
+
+/**
+ * Every course row of the transcript, keyed by normalised code, in line order. Each line is parsed once.
+ * A row with no term of its own takes the term parseTranscript gives it, so a term printed once as a
+ * heading (and the parser's other term rules) applies to the rows under it (FR-6).
+ */
+function indexRows(sourceText: string): Map<string, SourceRow[]> {
+  const parserTerms = new Map<string, (string | null)[]>();
+  for (const course of parseTranscript(sourceText)) {
+    const list = parserTerms.get(rowKey(course)) ?? [];
+    list.push(course.term);
+    parserTerms.set(rowKey(course), list);
+  }
+  const index = new Map<string, SourceRow[]>();
+  for (const line of sourceText.split(/\r?\n/)) {
+    const parsed = parseCourseLine(line);
+    if (!parsed) continue;
+    const term = parserTerms.get(rowKey(parsed))?.shift() ?? null;
+    const row = parsed.term === null && term ? { ...parsed, term } : parsed;
+    const code = normalizeCourseCode(row.code);
+    const list = index.get(code) ?? [];
+    list.push({ row, line: paddedPhrase(line) });
+    index.set(code, list);
+  }
+  return index;
+}
+
+/** The source row for a proposed course: same code, title on the same line, same grade. Values come from the row. */
+function courseFromRow(course: ParsedCourse, index: Map<string, SourceRow[]>): ParsedCourse | null {
+  const proposedGrade = normalizeGrade(course.grade);
+  for (const { row, line } of index.get(normalizeCourseCode(course.code)) ?? []) {
+    if (course.title.trim() !== '' && !inPadded(line, course.title)) continue;
+    if (row.grade !== proposedGrade) continue;
+    return row;
+  }
+  return null;
+}
+
+/**
+ * Checks each proposed course against its own transcript row (FR-6, FR-7): the code and title must be on
+ * the same line and the proposed grade must be that line's grade, so an F/W/WU/NC row can never come back
+ * as Completed or In Progress. Code, title, units, term and grade are taken from the row (a heading term
+ * applies to the rows under it). If any proposed course fails, the provider's list is not trusted and the
+ * rule-based parse is returned instead.
+ */
 export function guardExtractedCourses(courses: ParsedCourse[], sourceText: string): ParsedCourse[] {
-  const source = flat(sourceText);
-  return courses.filter(
-    (course) => containsCourseCode(sourceText, course.code) && (course.title.trim() === '' || occursIn(source, course.title)),
-  );
+  const index = indexRows(sourceText);
+  const rows: ParsedCourse[] = [];
+  for (const course of courses) {
+    const row = courseFromRow(course, index);
+    if (!row) return parseTranscript(sourceText);
+    rows.push(row);
+  }
+  return rows;
 }
 
 /** Drops requirements, title and company that do not occur in the posting. */
 export function guardExtractedJob(job: ParsedJob, sourceText: string): ParsedJob {
-  const source = flat(sourceText);
+  const source = paddedPhrase(sourceText);
   return {
-    title: job.title && occursIn(source, job.title) ? job.title : null,
-    company: job.company && occursIn(source, job.company) ? job.company : null,
-    requirements: job.requirements.filter((r) => occursIn(source, r.text)),
+    title: job.title && inPadded(source, job.title) ? job.title : null,
+    company: job.company && inPadded(source, job.company) ? job.company : null,
+    requirements: job.requirements.filter((r) => inPadded(source, r.text)),
   };
 }

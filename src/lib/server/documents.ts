@@ -29,6 +29,7 @@ import {
   MAX_FILE_BYTES,
   MAX_JOB_TEXT_CHARS,
   MAX_REQUIREMENT_CHARS,
+  MAX_RESUME_LIST_LINES,
   RESUME_SECTIONS,
   type CourseDTO,
   type DocumentDTO,
@@ -77,10 +78,17 @@ export async function readUploadedFile(request: Request, kind: DocumentKind): Pr
   return { name: file.name || 'upload', type: file.type || null, buffer: Buffer.from(await file.arrayBuffer()) };
 }
 
-/** Keeps at most 200 characters of the display name and strips control characters. */
+/**
+ * Keeps at most 200 characters of the display name, strips control characters and
+ * removes a student ID, birth date or address typed into the name (FR-9).
+ */
 function displayName(name: string): string {
-  return name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 200) || 'upload';
+  const plain = name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 200);
+  return redactPersonalInfo(plain).text.trim() || 'upload';
 }
+
+/** FR-9: the transcript's own file name is never stored; it may hold the student ID in any form. */
+const TRANSCRIPT_DISPLAY_NAME = 'Unofficial transcript.pdf';
 
 /* ------------------------------------------------------------------ */
 /* Extraction: provider first, guard, rule-based fallback              */
@@ -102,8 +110,31 @@ async function extractResumeEntries(text: string): Promise<ParsedResumeEntry[]> 
   const entries = guarded.length > 0 ? guarded : parseResume(text);
   return entries
     .filter((e) => (RESUME_SECTIONS as readonly string[]).includes(e.section))
-    .map((e) => ({ section: e.section, text: e.text.replace(/\s+/g, ' ').trim().slice(0, MAX_ENTRY_CHARS) }))
+    .flatMap((e) => splitLongText(e.text.replace(/\s+/g, ' ').trim()).map((text) => ({ section: e.section, text })))
     .filter((e) => e.text.length > 0);
+}
+
+/**
+ * Splits a line longer than MAX_ENTRY_CHARS into pieces that each fit, so no uploaded text is dropped (FR-3, FR-37).
+ * Cuts at the last sentence end, else the last space, else hard at the limit.
+ */
+export function splitLongText(text: string, limit: number = MAX_ENTRY_CHARS): string[] {
+  const pieces: string[] = [];
+  let rest = text;
+  while (rest.length > limit) {
+    const window = rest.slice(0, limit + 1);
+    const sentence = window.lastIndexOf('. ');
+    const space = window.lastIndexOf(' ');
+    let cut: number;
+    if (sentence > 0) cut = sentence + 1;
+    else if (space > 0) cut = space;
+    else cut = limit;
+    const piece = rest.slice(0, cut).trim();
+    if (piece) pieces.push(piece);
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) pieces.push(rest);
+  return pieces;
 }
 
 async function extractCourses(text: string): Promise<ParsedCourse[]> {
@@ -199,6 +230,12 @@ async function replaceDocument<T>(
 /* Public upload functions                                             */
 /* ------------------------------------------------------------------ */
 
+/** Header lines past MAX_RESUME_LIST_LINES go to Other, so the updated resume can always hold the header. */
+function capHeader(entries: ParsedResumeEntry[]): ParsedResumeEntry[] {
+  let headers = 0;
+  return entries.map((e) => (e.section === 'HEADER' && ++headers > MAX_RESUME_LIST_LINES ? { ...e, section: 'OTHER' } : e));
+}
+
 export async function uploadResume(sessionId: string, file: UploadedFile): Promise<{ document: DocumentDTO; entries: ResumeEntryDTO[] }> {
   const { text, fileKind, mimeType } = await readDocumentText('RESUME', file);
   const parsed = await extractResumeEntries(text);
@@ -213,7 +250,7 @@ export async function uploadResume(sessionId: string, file: UploadedFile): Promi
     });
     await tx.resumeEntry.deleteMany({ where: { sessionId } });
     await tx.resumeEntry.createMany({
-      data: parsed.map((e, position) => ({ sessionId, section: e.section, text: e.text, position, origin: 'EXTRACTED' })),
+      data: capHeader(parsed).map((e, position) => ({ sessionId, section: e.section, text: e.text, position, origin: 'EXTRACTED' })),
     });
     const entries = await tx.resumeEntry.findMany({ where: { sessionId }, orderBy: { position: 'asc' } });
     return { document: toDocumentDTO(document), entries: entries.map(toEntryDTO) };
@@ -238,7 +275,7 @@ export async function uploadTranscript(sessionId: string, file: UploadedFile): P
     const document = await upsertDocument(tx, sessionId, {
       kind: 'TRANSCRIPT',
       source: 'UPLOAD',
-      originalName: displayName(file.name),
+      originalName: TRANSCRIPT_DISPLAY_NAME,
       storedName: null,
       mimeType,
       sizeBytes: file.buffer.length,
@@ -290,7 +327,7 @@ async function saveJob(
       })),
     });
     const requirements = await tx.requirement.findMany({ where: { jobPostingId: job.id } });
-    return { document: toDocumentDTO(document), job: toJobDTO(job, requirements) };
+    return { document: toDocumentDTO(document, text), job: toJobDTO(job, requirements) };
   });
 }
 

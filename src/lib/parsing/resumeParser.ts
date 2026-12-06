@@ -26,10 +26,18 @@ const HEADINGS: Record<string, ContentSection> = {
   'personal projects': 'PROJECTS',
   'technical projects': 'PROJECTS',
   'selected projects': 'PROJECTS',
+  'projects and research': 'PROJECTS',
+  'research and projects': 'PROJECTS',
+  'projects and publications': 'PROJECTS',
   experience: 'EXPERIENCE',
   'work experience': 'EXPERIENCE',
   'professional experience': 'EXPERIENCE',
   'relevant experience': 'EXPERIENCE',
+  'research experience': 'EXPERIENCE',
+  'technical experience': 'EXPERIENCE',
+  'engineering experience': 'EXPERIENCE',
+  'industry experience': 'EXPERIENCE',
+  'teaching experience': 'EXPERIENCE',
   employment: 'EXPERIENCE',
   'employment history': 'EXPERIENCE',
   'work history': 'EXPERIENCE',
@@ -38,6 +46,7 @@ const HEADINGS: Record<string, ContentSection> = {
   activities: 'OTHER',
   leadership: 'OTHER',
   'leadership and activities': 'OTHER',
+  'leadership experience': 'OTHER',
   awards: 'OTHER',
   honors: 'OTHER',
   'honors and awards': 'OTHER',
@@ -61,7 +70,35 @@ const HEADINGS: Record<string, ContentSection> = {
 const BULLET_START = /^[\s•●◦▪▫■□·*–—-]+\s*/;
 
 function headingKey(line: string): string {
-  return line.replace(/[:\s]+$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return line
+    .replace(/[:\s]+$/, '')
+    .replace(/\s*&\s*/g, ' and ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/**
+ * Plural last words that make a short title-case line a heading ("Embedded Systems Projects").
+ * Left out on purpose: "Experience" ("User Experience" is a skill) and "Coursework" (an Education entry).
+ */
+const HEADING_NOUNS: Record<string, ContentSection> = {
+  skills: 'SKILLS',
+  projects: 'PROJECTS',
+};
+
+/**
+ * A known heading, or a short title-case line (2 to 4 words, no digits or punctuation) ending in a
+ * heading noun of a different section than the current one ("Soft Skills" inside Skills stays an entry).
+ */
+function headingSection(line: string, current: ResumeSectionKey): ContentSection | undefined {
+  const known = HEADINGS[headingKey(line)];
+  if (known) return known;
+  const bare = line.replace(/:$/, '').trim();
+  const words = bare.split(/\s+/);
+  if (words.length < 2 || words.length > 4 || !/^[A-Z][A-Za-z]*(?:\s+(?:&|and|[A-Z][A-Za-z]*))*$/.test(bare)) return undefined;
+  const section = HEADING_NOUNS[words[words.length - 1].toLowerCase()];
+  return section && section !== current ? section : undefined;
 }
 
 /** An unknown heading: a short ALL-CAPS line such as "RESEARCH" (only after the first real heading). */
@@ -134,7 +171,7 @@ export function parseResume(text: string): ParsedResumeEntry[] {
     const line = rawLine.trim();
     if (!line) continue;
 
-    const known = HEADINGS[headingKey(line.replace(BULLET_START, ''))];
+    const known = headingSection(line.replace(BULLET_START, ''), section);
     if (known) {
       section = known;
       seenHeading = true;
@@ -148,6 +185,11 @@ export function parseResume(text: string): ParsedResumeEntry[] {
       continue;
     }
     if (seenHeading && isUnknownHeading(line)) {
+      // A single short ALL-CAPS word ("SQL", "AWS", "IBM") is an entry, not a heading.
+      if (/^[A-Z&/]{1,5}$/.test(line.replace(/:$/, '').trim())) {
+        add(line);
+        continue;
+      }
       // Unknown headings send their entries to OTHER; the heading itself is not an entry.
       section = 'OTHER';
       continue;

@@ -4,13 +4,16 @@
  * project the student already has or was shown before.
  */
 import type { AiProvider, ProjectInput, ProjectSupportPair, RawProjectIdea } from '../ai/provider';
-import { normalizeText, similarity, squash } from '../text/normalize';
+import { containsPhrase, normalizeText, similarity, squash, tokenSet } from '../text/normalize';
 import { EFFORTS } from '../types';
 import type { Effort, ResumeSectionKey } from '../types';
 import { courseLabel, isEligibleCourse } from './types';
 import type { AnalysisCourse, GuardedMatch, ProjectContext, ProjectIdeaDraft } from './types';
 
 export type { ProjectContext, ProjectIdeaDraft } from './types';
+
+/** A ProjectContext that may also name the ideas the student Rejected (FR-30): those get a stricter check. */
+export type ProjectGuardContext = ProjectContext & { rejectedTitles?: string[] };
 
 export const MIN_PROJECT_IDEAS = 3;
 export const MAX_PROJECT_IDEAS = 5;
@@ -36,16 +39,36 @@ export function isSameIdea(a: string, b: string): boolean {
   return ka === kb || similarity(a, b) >= 0.8;
 }
 
-/** "Weather Dashboard - Built a Python dashboard." -> "Weather Dashboard" (FR-29). */
+/** "Weather Dashboard - Built a Python dashboard." / "Weather Dashboard (Python, Flask)" -> "Weather Dashboard" (FR-29). */
 export function projectEntryTitle(text: string): string {
-  return squash(text.split(/\s+[-–—]\s+|:|\s*–\s*/)[0] ?? '');
+  return squash(text.split(/\s+[-–—]\s+|:|\s*–\s*|\(|,/)[0] ?? '');
+}
+
+function projectEntryTexts(entries: { section: ResumeSectionKey; text: string }[]): string[] {
+  return entries.filter((e) => e.section === 'PROJECTS').map((e) => e.text);
 }
 
 function existingProjectTitles(entries: { section: ResumeSectionKey; text: string }[]): string[] {
-  return entries
-    .filter((e) => e.section === 'PROJECTS')
-    .map((e) => projectEntryTitle(e.text))
-    .filter(Boolean);
+  return projectEntryTexts(entries).map(projectEntryTitle).filter(Boolean);
+}
+
+/** True when every content token of `inner` is in `outer` and `inner` has at least two (so "Robot" blocks nothing). */
+function tokensContained(inner: string, outer: string): boolean {
+  const a = tokenSet(inner);
+  const b = tokenSet(outer);
+  return a.size >= 2 && [...a].every((t) => b.has(t));
+}
+
+/** FR-29: the idea is the resume's own project, worded a little differently. */
+function isResumeProject(entryText: string, ideaTitle: string): boolean {
+  const entryTitle = projectEntryTitle(entryText);
+  if (entryTitle && (isSameIdea(entryTitle, ideaTitle) || tokensContained(entryTitle, ideaTitle))) return true;
+  return tokenSet(ideaTitle).size >= 2 && containsPhrase(entryText, ideaTitle);
+}
+
+/** FR-30: a rejected idea with a word dropped or added is still the rejected idea. */
+function isRejectedIdea(rejected: string, ideaTitle: string): boolean {
+  return isSameIdea(rejected, ideaTitle) || tokensContained(rejected, ideaTitle) || tokensContained(ideaTitle, rejected);
 }
 
 /* ------------------------------------------------------------------ */
@@ -80,13 +103,17 @@ interface GuardLookups {
   courses: Map<string, AnalysisCourse>;
   matches: Map<string, GuardedMatch>;
   blocked: string[];
+  resumeProjects: string[];
+  rejected: string[];
 }
 
-function lookups(ctx: ProjectContext): GuardLookups {
+function lookups(ctx: ProjectGuardContext): GuardLookups {
   return {
     courses: new Map(ctx.courses.filter(isEligibleCourse).map((c) => [c.id, c])),
     matches: new Map(ctx.matches.map((m) => [m.requirementId, m])),
     blocked: [...existingProjectTitles(ctx.resumeEntries), ...ctx.avoidTitles],
+    resumeProjects: projectEntryTexts(ctx.resumeEntries),
+    rejected: ctx.rejectedTitles ?? [],
   };
 }
 
@@ -118,6 +145,8 @@ function guardOne(raw: RawProjectIdea, look: GuardLookups, taken: string[]): Pro
   if (!courseIds.every((id) => listed.some((m) => m.supportingCourseIds.includes(id)))) return null;
 
   if ([...look.blocked, ...taken].some((t) => isSameIdea(t, title))) return null;
+  if (look.resumeProjects.some((text) => isResumeProject(text, title))) return null; // FR-29
+  if (look.rejected.some((t) => isRejectedIdea(t, title))) return null; // FR-30
 
   const effort = EFFORTS.includes(raw.effort) ? raw.effort : effortFor(courseIds.length, true);
   return {
@@ -132,7 +161,7 @@ function guardOne(raw: RawProjectIdea, look: GuardLookups, taken: string[]): Pro
 }
 
 /** Keeps only ideas that pass every rule (grounded, buildable, new, no duplicates in the batch). */
-export function guardProjectIdeas(raw: RawProjectIdea[], ctx: ProjectContext): ProjectIdeaDraft[] {
+export function guardProjectIdeas(raw: RawProjectIdea[], ctx: ProjectGuardContext): ProjectIdeaDraft[] {
   const look = lookups(ctx);
   const kept: ProjectIdeaDraft[] = [];
   for (const idea of raw) {
@@ -348,7 +377,7 @@ function shortfallNote(found: number, wanted: number, hasPairs: boolean): string
  */
 export async function generateProjectIdeas(
   provider: AiProvider,
-  ctx: ProjectContext,
+  ctx: ProjectGuardContext,
   count: number,
 ): Promise<{ ideas: ProjectIdeaDraft[]; note: string | null }> {
   const wanted = Math.max(0, Math.min(Math.floor(count), MAX_PROJECT_IDEAS));

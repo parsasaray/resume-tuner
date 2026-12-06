@@ -3,12 +3,12 @@
  * The provider may propose wordings; only wordings that pass the fact guard are kept.
  */
 import type { AiProvider, RawWording, WordingInput, WordingItemInput } from '../ai/provider';
-import { capitalizeFirst, squash } from '../text/normalize';
+import { capitalizeFirst, containsPhrase, squash } from '../text/normalize';
 import type { CourseStatus, EvidenceDTO, MissingType, RecSection, ResumeSectionKey } from '../types';
 import { MAX_WORDING_CHARS } from '../types';
 import { courseLabel, isEligibleCourse } from './types';
 import type { MissingItemDraft, RecommendationDraft } from './types';
-import { guardWording } from './wordingGuard';
+import { contextNeutralWords, guardWording } from './wordingGuard';
 
 export type { RecommendationDraft } from './types';
 
@@ -124,7 +124,10 @@ function firstWordings(raw: RawWording[]): Map<string, string> {
 
 function buildDraft(item: MissingItemDraft, course: EligibleCourse, proposed: string | undefined) {
   const candidate = proposed?.trim() ?? '';
-  const useAi = candidate !== '' && guardWording(candidate, { texts: allowedTexts(item, course) }).ok;
+  const allowed = { texts: allowedTexts(item, course), neutral: contextNeutralWords(item.type, course) };
+  // FR-25: a Skill wording must keep the posting's word for the skill.
+  const keepsPostingWord = item.type !== 'SKILL' || containsPhrase(candidate, item.name);
+  const useAi = candidate !== '' && keepsPostingWord && guardWording(candidate, allowed).ok;
   const evidence: EvidenceDTO[] = [{ type: 'COURSE', label: courseLabel(course) }]; // FR-26
   const coverageCount = item.requirementIds.length;
   return {
@@ -171,7 +174,12 @@ export async function generateRecommendations(
   const proposals = firstWordings(await provider.writeRecommendationWordings(wordingInput));
 
   const built = usable.map(({ item, course }) => buildDraft(item, course, proposals.get(item.key)));
-  return rankRecommendations(
+  const ranked = rankRecommendations(
     built.map((b) => ({ ...b, coversRequired: b.draft.coversRequired, coverageCount: b.draft.coverageCount })),
   ).map((b, index) => ({ ...b.draft, rank: index + 1 }));
+  // FR-27: the score never rises down the ranked list, even past the coverage cap.
+  for (let i = 1; i < ranked.length; i += 1) {
+    ranked[i].relevanceScore = Math.min(ranked[i].relevanceScore, ranked[i - 1].relevanceScore);
+  }
+  return ranked;
 }

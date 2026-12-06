@@ -3,13 +3,17 @@
  */
 import mammoth from 'mammoth';
 import { extractText } from 'unpdf';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resumeToLines } from '@/lib/resume/builder';
 import { toWinAnsi } from '@/lib/resume/pdf';
 import { PROJECT_LABEL, type AnalysisDTO, type ProjectIdeaDTO, type ReviewCountsDTO, type UpdatedResumeDTO } from '@/lib/types';
+import { getServerAiProvider } from '@/lib/server/provider';
 import { Client, expectError, resetTestState, routes, setupBaseline } from './helpers';
 
-afterEach(resetTestState);
+afterEach(() => {
+  vi.restoreAllMocks();
+  resetTestState();
+});
 
 type ResumeRes = { updatedResume: UpdatedResumeDTO };
 type RegenRes = { projectIdeas: ProjectIdeaDTO[]; projectNote: string | null };
@@ -145,6 +149,28 @@ describe('project ideas (FR-30, FR-31, FR-34)', () => {
       expect(next.body.projectIdeas.some((i) => i.title === rejected.title && i.status !== 'REJECTED')).toBe(false);
       for (const idea of next.body.projectIdeas) seenTitles.add(idea.title);
     }
+  });
+
+  it('FR-30: a provider idea that is a rejected title with one word dropped does not come back', async () => {
+    const { client, analysis } = await analysed();
+    const rejected = analysis.projectIdeas.find((i) => i.title.split(' ').length === 4);
+    if (!rejected) throw new Error('expected a four-word template title');
+    await client.patchProject(rejected.id, { status: 'REJECTED' });
+    const words = rejected.title.split(' ');
+    const nearCopy = [words[0], ...words.slice(2)].join(' ');
+    const provider = getServerAiProvider();
+    const spy = vi.spyOn(provider, 'suggestProjectIdeas').mockImplementation(async (input) => {
+      const pair = input.supportPairs.find(
+        (p) => rejected.courseLabels.includes(`${p.course.code} ${p.course.title}`) && rejected.requirementTexts.includes(p.requirement.text),
+      );
+      if (!pair) throw new Error('no support pair for the rejected idea');
+      return [{ title: nearCopy, description: rejected.description, courseIds: [pair.course.id], requirementIds: [pair.requirement.id], effort: rejected.effort }];
+    });
+
+    const res = await regenerate(client);
+    expect(res.status, res.text).toBe(200);
+    expect(spy).toHaveBeenCalled();
+    expect(res.body.projectIdeas.map((i) => i.title)).not.toContain(nearCopy);
   });
 
   it('regeneration tops up to three active ideas when most were rejected, and never exceeds five', async () => {

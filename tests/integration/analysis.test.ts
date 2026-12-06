@@ -342,6 +342,32 @@ describe('failures, retry and timeout (FR-19, TC-026, TC-059)', () => {
     expect(done.stale).toBe(true);
   });
 
+  it('FR-41: deleting a course used as evidence while the run is going completes the run as stale, not failed', async () => {
+    const { client, courses, entries } = await setupBaseline();
+    await client.testControl({ scenario: 'slow', scenarioOptions: { delayMs: 150 } });
+    const started = await client.startAnalysis();
+    const used = courses.filter((c) => c.status !== 'NOT_CREDITED');
+    for (const course of used) {
+      const res = await client.call(routes.course.DELETE, `/api/courses/${course.id}`, { method: 'DELETE', id: course.id });
+      expect(res.status, res.text).toBe(200);
+    }
+    for (const entry of entries) {
+      await client.call(routes.entry.DELETE, `/api/resume-entries/${entry.id}`, { method: 'DELETE', id: entry.id });
+    }
+    await waitForAnalysisRun(started.body.analysis.id);
+    const done = (await client.analysis()).body.analysis!;
+    expect(done.error).toBeNull();
+    expect(done.status).toBe('COMPLETED');
+    expect(done.stale).toBe(true);
+    const gone = new Set([...used.map((c) => c.id), ...entries.map((e) => e.id)]);
+    const rows = await prisma.matchResult.findMany({ where: { analysisId: done.id } });
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(gone.has(row.courseId ?? '')).toBe(false);
+      expect(gone.has(row.resumeEntryId ?? '')).toBe(false);
+    }
+  });
+
   it('review actions are refused while the analysis runs', async () => {
     const { client } = await setupBaseline();
     const first = await client.runAnalysis();

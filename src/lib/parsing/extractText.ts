@@ -3,6 +3,7 @@
  * TXT as UTF-8. Line breaks are preserved; PDF lines are rebuilt from the
  * position of each text item so one transcript row stays one line.
  */
+import JSZip from 'jszip';
 import mammoth from 'mammoth';
 import { getDocumentProxy } from 'unpdf';
 import { AppError, errors } from '../errors';
@@ -84,9 +85,67 @@ async function extractPdf(buffer: Buffer): Promise<string> {
   return pages.join('\n');
 }
 
+function decodeXml(text: string): string {
+  return text
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(Number.parseInt(n, 16)))
+    .replace(/&amp;/g, '&');
+}
+
+/** The text lines of a Word header part, one per paragraph, without field results such as PAGE numbers. */
+export function headerLines(xml: string): string[] {
+  const lines: string[] = [];
+  const withoutSimpleFields = xml.replace(/<w:fldSimple\b[^>]*\/>|<w:fldSimple\b[\s\S]*?<\/w:fldSimple>/g, '');
+  for (const paragraph of withoutSimpleFields.match(/<w:p[\s>][\s\S]*?<\/w:p>/g) ?? []) {
+    let depth = 0;
+    let line = '';
+    for (const token of paragraph.matchAll(/<w:fldChar\b[^>]*w:fldCharType="(begin|end)"[^>]*\/?>|<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>/g)) {
+      if (token[1] === 'begin') depth += 1;
+      else if (token[1] === 'end') depth = Math.max(0, depth - 1);
+      else if (depth === 0) line += token[2] === undefined ? ' ' : decodeXml(token[2]);
+    }
+    const text = line.replace(/\s+/g, ' ').trim();
+    if (text && !/^(?:page\s*)?\d+(?:\s*(?:of|\/)\s*\d+)?$/i.test(text)) lines.push(text);
+  }
+  return lines;
+}
+
+/**
+ * The default page header of the first section ("Alex Chen | alex@example.com" in many resume
+ * templates). mammoth reads only the body, so the header part is read from the zip. Footers and
+ * first-page or even-page headers are ignored.
+ */
+async function docxHeaderLines(buffer: Buffer): Promise<string[]> {
+  const zip = await JSZip.loadAsync(buffer);
+  const documentXml = (await zip.file('word/document.xml')?.async('string')) ?? '';
+  const sectPr = /<w:sectPr\b[\s\S]*?<\/w:sectPr>/.exec(documentXml)?.[0] ?? '';
+  const ref = /<w:headerReference\b(?=[^>]*w:type="default")[^>]*r:id="([^"]+)"/.exec(sectPr)?.[1];
+  let target = 'header1.xml';
+  if (ref) {
+    const rels = (await zip.file('word/_rels/document.xml.rels')?.async('string')) ?? '';
+    const rel = new RegExp(`<Relationship\\b(?=[^>]*Id="${ref.replace(/[^\w-]/g, '')}")[^>]*Target="([^"]+)"`).exec(rels);
+    if (rel) target = rel[1].replace(/^\/?word\//, '');
+  }
+  const headerXml = await zip.file(`word/${target}`)?.async('string');
+  return headerXml ? headerLines(headerXml) : [];
+}
+
 async function extractDocx(buffer: Buffer): Promise<string> {
   const result = await mammoth.extractRawText({ buffer });
-  return result.value;
+  const body = result.value;
+  let header: string[] = [];
+  try {
+    header = await docxHeaderLines(buffer);
+  } catch {
+    header = [];
+  }
+  const bodyLines = new Set(body.split(/\r?\n/).map((line) => line.replace(/\s+/g, ' ').trim()));
+  const extra = header.filter((line) => !bodyLines.has(line));
+  return extra.length > 0 ? `${extra.join('\n')}\n${body}` : body;
 }
 
 function extractTxt(buffer: Buffer): string {

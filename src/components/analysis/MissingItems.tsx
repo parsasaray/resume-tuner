@@ -19,14 +19,14 @@ export function MissingItems({ items, nothingMissing }: { items: MissingItemDTO[
           {items.map((item) => (
             <li key={item.id} data-testid="missing-item" className="py-3 first:pt-0 last:pb-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-ink">{item.name}</span>
+                <span className="min-w-0 max-w-full font-semibold text-ink [overflow-wrap:anywhere]">{item.name}</span>
                 <Badge tone="navy">{MISSING_TYPE_LABELS[item.type]}</Badge>
               </div>
               <p className="mt-1 text-sm text-ink">
                 <span className="font-semibold">Supporting course: </span>
                 {item.courseLabel}
               </p>
-              <p className="text-sm text-ink-soft">
+              <p className="text-sm text-ink-soft [overflow-wrap:anywhere]">
                 <span className="font-semibold">Requirements supported: </span>
                 {item.requirementTexts.join(', ')}
               </p>

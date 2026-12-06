@@ -6,9 +6,9 @@
  */
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, toErrorBody } from '@/lib/client/api';
-import { clearAll, useAnalysis, useWorkspace } from '@/lib/client/hooks';
+import { clearAll, useAnalysis, useRefreshOnReturn, useWorkspace } from '@/lib/client/hooks';
 import { RETENTION_HOURS, STALE_LABEL, STALE_MESSAGE, type ApiErrorBody } from '@/lib/types';
 import { Badge, ConfirmDialog, ErrorNotice, Notice, cx } from './ui';
 
@@ -29,8 +29,20 @@ const PROVIDER_LABELS: Record<string, string> = {
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { workspace } = useWorkspace();
+  useRefreshOnReturn();
   const { analysis } = useAnalysis();
   const stale = !!analysis?.stale;
+  const mainRef = useRef<HTMLElement>(null);
+  const firstPath = useRef(pathname);
+
+  // After an in-app navigation (Run Analysis, Create Updated Resume, the step links) the control that was
+  // focused is gone, so move focus to the new page's main content rather than leaving it on the body.
+  useEffect(() => {
+    if (firstPath.current === pathname) return;
+    firstPath.current = '';
+    const main = mainRef.current;
+    if (main && !main.contains(document.activeElement)) main.focus({ preventScroll: false });
+  }, [pathname]);
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -87,7 +99,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
       </header>
 
-      <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">
+      <main id="main" ref={mainRef} tabIndex={-1} className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 focus:outline-none">
         {stale && pathname !== '/' ? <StaleBanner /> : null}
         {children}
       </main>

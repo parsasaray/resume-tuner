@@ -105,3 +105,17 @@ describe('extractText', () => {
     expect(text.split('\n')).toEqual(lines);
   });
 });
+
+describe('Word page header lines', () => {
+  it('keeps the text of each header paragraph and skips PAGE fields and page numbers', async () => {
+    const { headerLines } = await import('@/lib/parsing/extractText');
+    const xml =
+      '<w:hdr><w:p><w:r><w:t>Alex</w:t></w:r><w:r><w:t xml:space="preserve"> Chen</w:t></w:r></w:p>' +
+      '<w:p><w:r><w:t>alex@example.com &amp; (408) 555-0199</w:t></w:r></w:p>' +
+      '<w:p><w:fldSimple w:instr="PAGE"><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>' +
+      '<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r>' +
+      '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>2</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>' +
+      '<w:p><w:r><w:t>Page 3 of 4</w:t></w:r></w:p><w:p></w:p></w:hdr>';
+    expect(headerLines(xml)).toEqual(['Alex Chen', 'alex@example.com & (408) 555-0199']);
+  });
+});

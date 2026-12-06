@@ -23,7 +23,7 @@ export function ChangeList({ changes }: { changes: ChangeItem[] }) {
       ) : (
         <ul className="list-disc space-y-1.5 pl-5 text-sm text-ink" data-testid="change-list">
           {changes.map((change, index) => (
-            <li key={`${change.kind}-${index}`}>{describeChange(change)}</li>
+            <li key={`${change.kind}-${index}`} className="[overflow-wrap:anywhere]">{describeChange(change)}</li>
           ))}
         </ul>
       )}

@@ -21,7 +21,7 @@ function MatchRow({ match }: { match: MatchResultDTO }) {
   return (
     <li data-testid="match-result" className="py-4 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-semibold text-ink">{match.requirementText}</span>
+        <span className="min-w-0 max-w-full font-semibold text-ink [overflow-wrap:anywhere]">{match.requirementText}</span>
         <PriorityBadge priority={match.priority} />
         <MatchStatusBadge status={match.status} />
       </div>
