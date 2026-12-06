@@ -10,14 +10,20 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const BASE = process.env.WALKTHROUGH_URL ?? 'http://localhost:3000';
-const OUT = path.resolve('docs/walkthrough');
+const OUT = process.env.WALK_OUT ?? path.resolve('docs/walkthrough');
 const FIX = path.resolve('tests/fixtures');
 mkdirSync(OUT, { recursive: true });
 
 const shots = [];
 
 const browser = await chromium.launch();
-const context = await browser.newContext({ viewport: { width: 1360, height: 850 }, deviceScaleFactor: 2 });
+// WALK_VIDEO=<folder> also records the tour as a video, with a pause on each screen.
+const VIDEO_DIR = process.env.WALK_VIDEO;
+const context = await browser.newContext({
+  viewport: { width: 1360, height: 850 },
+  deviceScaleFactor: VIDEO_DIR ? 1 : 2,
+  ...(VIDEO_DIR ? { recordVideo: { dir: VIDEO_DIR, size: { width: 1360, height: 850 } } } : {}),
+});
 const page = await context.newPage();
 const api = context.request;
 
@@ -39,7 +45,7 @@ async function shot(file, title, caption, heading) {
   } else {
     await page.evaluate(() => window.scrollTo(0, 0));
   }
-  await page.waitForTimeout(250);
+  await page.waitForTimeout(VIDEO_DIR ? 3500 : 250);
   await page.screenshot({ path: path.join(OUT, file) });
   shots.push({ file, title, caption });
   console.log('captured', file);

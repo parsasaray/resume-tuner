@@ -10,12 +10,14 @@ reaches the resume until the student approves it.
 
 CMPE 131, Software Engineering I. Team: Parsa, Nhu, Jada.
 
+A two-minute silent tour of every screen is in [docs/demo/resume-tuner-demo.mp4](docs/demo/resume-tuner-demo.mp4), and the same screens as a PDF are in [docs/walkthrough/Resume-Tuner-walkthrough.pdf](docs/walkthrough/Resume-Tuner-walkthrough.pdf).
+
 ## Run it
 
 You need [Node.js](https://nodejs.org) 20 or newer (it includes npm). Nothing else.
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/parsasaray/resume-tuner.git
 cd resume-tuner
 npm install
 cp .env.example .env
@@ -23,7 +25,9 @@ npm run setup
 npm run dev
 ```
 
-Then open http://localhost:3000.
+Then open http://localhost:3000. If port 3000 is busy, run `PORT=3001 npm run dev` and open that port instead.
+
+`npm install` can take a few minutes and prints deprecation and audit warnings. They are harmless.
 
 `npm run setup` creates the local SQLite database (`prisma/dev.db`). No database server,
 account or API key is needed: without a key the app uses its built-in offline matcher.
